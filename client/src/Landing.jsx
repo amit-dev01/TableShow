@@ -1,4 +1,6 @@
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
+
+const PartyShapes = lazy(() => import('./PartyShapes.jsx'));
 
 const GAMES = [
   {
@@ -210,6 +212,11 @@ export default function Landing() {
             TableShow turns your TV and your friends&#39; phones into a party game.
             Free to play, with no install and no login.
           </p>
+          <div className="v4-3d" aria-hidden="true">
+            <Suspense fallback={null}>
+              <PartyShapes />
+            </Suspense>
+          </div>
         </section>
 
         <section className="v4-actions" aria-label="Start a game">
