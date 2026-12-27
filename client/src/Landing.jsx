@@ -1,16 +1,34 @@
 import { useState } from 'react';
 
-const GAME_PREVIEW = [
-  { icon: '🕵️', name: 'Impostor', text: 'One player has no word. Blend in, or catch them.', tone: 'violet' },
-  { icon: '🧩', name: 'One-Word Clue', text: '2 vs 2 teams. One clue word. One guess.', tone: 'sky' },
-  { icon: '🔐', name: 'Escape Table', text: 'One team. Three locks. Ten minutes.', tone: 'amber' },
+const GAMES = [
+  { n: '01', name: 'Impostor', meta: '3–10 players', text: 'One player has no word. Blend in, or catch them.' },
+  { n: '02', name: 'One-Word Clue', meta: '4 players', text: 'One clue word. One guess. Two teams.' },
+  { n: '03', name: 'Escape Table', meta: '2–4 players', text: 'One team. Three locks. Ten minutes.' },
 ];
 
 const STEPS = [
-  { n: '1', icon: '📺', title: 'Open the big screen', text: 'Put it on a TV, laptop or tablet.' },
-  { n: '2', icon: '📱', title: 'Join from phones', text: 'Scan the QR or type the room code.' },
-  { n: '3', icon: '🎮', title: 'Pick and play', text: 'No app. No login. Just start.' },
+  { n: '01', title: 'Open the big screen', text: 'On a TV, laptop or tablet.' },
+  { n: '02', title: 'Join from your phone', text: 'Scan the QR or type the room code.' },
+  { n: '03', title: 'Pick a game and play', text: 'No app. No login.' },
 ];
+
+function ScreenIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2.5" y="4" width="19" height="12.5" rx="2" />
+      <path d="M8 20h8M12 16.5V20" />
+    </svg>
+  );
+}
+
+function PhoneIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
+      <path d="M11 18.5h2" />
+    </svg>
+  );
+}
 
 export default function Landing() {
   const [code, setCode] = useState('');
@@ -21,88 +39,115 @@ export default function Landing() {
 
   return (
     <div className="landing">
-      <div className="blob b1" />
-      <div className="blob b2" />
-      <div className="blob b3" />
-      <div className="landing-inner">
-        <div className="eyebrow">BIG SCREEN + YOUR PHONE</div>
-        <h1 className="title">TableShow</h1>
-        <p className="sub">
-          Your TV is the stage. Your phone is the controller. No app. No login. Just scan and play.
-        </p>
+      <div className="landing-glow" />
+      <div className="landing-noise" />
 
-        <div className="landing-chips">
-          <span className="lchip">✨ Free to play</span>
-          <span className="lchip">📱 No app install</span>
-          <span className="lchip">🔓 No login</span>
-          <span className="lchip">👥 2–12 players</span>
-        </div>
+      <header className="l-top">
+        <a className="l-logo" href="/">
+          <span className="l-mark" />
+          TableShow
+        </a>
+        <div className="l-topmeta">Free party games · No install · No login</div>
+      </header>
 
-        <div className="landing-cards">
-          <div className="card host-card">
-            <div className="card-emoji">📺</div>
-            <h2>Host a game</h2>
-            <p>Open this on a TV, laptop or tablet. We make a room code and a QR code for your friends.</p>
-            <a className="btn primary big" href="/screen">
-              Open the big screen →
+      <main className="l-main">
+        <section className="l-hero">
+          <div className="eyebrow">BIG SCREEN + YOUR PHONE</div>
+          <h1 className="title">
+            <span>Table</span>
+            <em>Show</em>
+          </h1>
+          <p className="sub">
+            Your TV is the stage. Your phone is the controller. Scan, join, and play together in seconds.
+          </p>
+
+          <ol className="l-steps">
+            {STEPS.map((s) => (
+              <li key={s.n}>
+                <span className="l-step-n">{s.n}</span>
+                <div>
+                  <b>{s.title}</b>
+                  <small>{s.text}</small>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <aside className="l-panel">
+          <div className="l-panel-head">
+            <span>START A GAME</span>
+            <span className="l-panel-dot" />
+          </div>
+
+          <div className="l-block">
+            <div className="l-block-top">
+              <span className="l-ico">
+                <ScreenIcon />
+              </span>
+              <div>
+                <h2>Host a game</h2>
+                <p>Open on a TV, laptop or tablet. You get a room code and a QR code.</p>
+              </div>
+            </div>
+            <a className="l-btn l-btn-solid" href="/screen">
+              Open the big screen <span aria-hidden="true">→</span>
             </a>
           </div>
 
-          <div className="card join-card">
-            <div className="card-emoji">📱</div>
-            <h2>Join a game</h2>
-            <p>Type the 5-letter room code from the big screen.</p>
-            <input
-              className="input code-input"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="ABCDE"
-              maxLength={5}
-              autoCapitalize="characters"
-              autoComplete="off"
-              spellCheck={false}
-              aria-label="Room code"
-              onKeyDown={(e) => e.key === 'Enter' && join()}
-            />
-            <button className="btn primary big" disabled={clean.length !== 5} onClick={join}>
-              Join room
-            </button>
+          <div className="l-divider">
+            <span>or join with a code</span>
           </div>
-        </div>
 
-        <div className="steps">
-          {STEPS.map((s) => (
-            <div className="step" key={s.n}>
-              <span className="step-n">{s.n}</span>
+          <div className="l-block">
+            <div className="l-block-top">
+              <span className="l-ico">
+                <PhoneIcon />
+              </span>
               <div>
-                <b>
-                  {s.icon} {s.title}
-                </b>
-                <small>{s.text}</small>
+                <h2>Join a game</h2>
+                <p>Type the 5-letter room code from the big screen.</p>
               </div>
             </div>
-          ))}
-        </div>
-
-        <div className="games-head">
-          <span className="games-line" />
-          <span>THREE GAMES. ONE SCREEN.</span>
-          <span className="games-line" />
-        </div>
-        <div className="game-strip">
-          {GAME_PREVIEW.map((g) => (
-            <div className="gs" key={g.name}>
-              <span className={'gs-ico ' + g.tone}>{g.icon}</span>
-              <div>
-                <b>{g.name}</b>
-                <small>{g.text}</small>
-              </div>
+            <div className="l-join-row">
+              <input
+                className="input code-input"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="ABCDE"
+                maxLength={5}
+                autoCapitalize="characters"
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="Room code"
+                onKeyDown={(e) => e.key === 'Enter' && join()}
+              />
+              <button className="l-btn l-btn-outline" disabled={clean.length !== 5} onClick={join}>
+                Join
+              </button>
             </div>
-          ))}
-        </div>
+          </div>
 
-        <p className="landing-foot">Scan the QR on the big screen to join. No install. No account.</p>
-      </div>
+          <div className="l-lineup">
+            <div className="l-lineup-head">
+              <span>TONIGHT&#39;S LINE-UP</span>
+              <span>3 GAMES</span>
+            </div>
+            {GAMES.map((g) => (
+              <div className="l-game" key={g.name}>
+                <span className="l-game-n">{g.n}</span>
+                <div className="l-game-body">
+                  <div className="l-game-top">
+                    <b>{g.name}</b>
+                    <span>{g.meta}</span>
+                  </div>
+                  <p>{g.text}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </aside>
+      </main>
     </div>
   );
 }
