@@ -3402,23 +3402,15 @@ h3,
   }
 }
 
-/* ============ landing v4: small 3D strip ============ */
-.landing.v4 .v4-3d {
-  width: min(260px, 100%);
-  height: 84px;
-  margin: 14px auto 0;
+/* ============ landing v4: fixed side 3D shapes ============ */
+.landing.v4 .v4-side3d {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
   pointer-events: none;
 }
-.landing.v4 .v4-3d canvas {
+.landing.v4 .v4-side3d canvas {
   display: block;
   pointer-events: none;
-  touch-action: pan-y;
-}
-@media (max-width: 600px) {
-  .landing.v4 .v4-3d {
-    width: 220px;
-    height: 70px;
-    margin-top: 10px;
-  }
 }
 

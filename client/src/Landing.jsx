@@ -183,6 +183,12 @@ export default function Landing() {
         <span className="v4-shape s4" />
       </div>
 
+      <div className="v4-side3d" aria-hidden="true">
+        <Suspense fallback={null}>
+          <PartyShapes />
+        </Suspense>
+      </div>
+
       <header className="v4-top">
         <a className="v4-logo" href="/">
           <span className="v4-mark" aria-hidden="true">
@@ -212,11 +218,6 @@ export default function Landing() {
             TableShow turns your TV and your friends&#39; phones into a party game.
             Free to play, with no install and no login.
           </p>
-          <div className="v4-3d" aria-hidden="true">
-            <Suspense fallback={null}>
-              <PartyShapes />
-            </Suspense>
-          </div>
         </section>
 
         <section className="v4-actions" aria-label="Start a game">
