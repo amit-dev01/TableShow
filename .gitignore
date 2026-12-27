@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.env
+.env.*
+.freebuff/
+.cloud-attachments/
+*.log
+npm-debug.log*
+
+# local screenshots
+/*.png
+/*.jpg
+/*.jpeg
+
+# OS
+.DS_Store
+Thumbs.db
