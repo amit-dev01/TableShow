@@ -228,11 +228,12 @@ io.on('connection', (socket) => {
     }
 
     // Rejoin a benched player as a spectator during a running game.
-    const benched = token ? (room.bench || []).find((p) => p.token === token) : null;
-    if (benched) {
+    const benchedIdx = (room.bench || []).findIndex((p) => p.token === token);
+    if (benchedIdx !== -1) {
+      const benched = room.bench.splice(benchedIdx, 1)[0];
       let watcher = (room.watchers || []).find((w) => w.token === token);
       if (!watcher) {
-        watcher = { ...benched, connected: true, socketId: socket.id, spectator: true };
+        watcher = { ...benched, connected: true, socketId: socket.id };
         room.watchers = room.watchers || [];
         room.watchers.push(watcher);
       } else {
@@ -255,10 +256,7 @@ io.on('connection', (socket) => {
     if (!raw) return reply({ ok: false, error: 'Type your name first.' });
     let name = raw;
     let k = 2;
-    while (
-      room.players.some((p) => p.name.toLowerCase() === name.toLowerCase()) ||
-      (room.bench || []).some((p) => p.name.toLowerCase() === name.toLowerCase())
-    ) {
+    while (room.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
       name = `${raw.slice(0, 12)} ${k}`.trim();
       k++;
     }
@@ -280,7 +278,6 @@ io.on('connection', (socket) => {
       socketId: socket.id,
       connected: true,
       joinedAt: Date.now(),
-      spectator: false,
     };
     room.players.push(player);
     room.scores[player.id] = 0;
@@ -305,8 +302,17 @@ io.on('connection', (socket) => {
         if (data.type === 'startGame') {
           const g = games.byId[data.gameId];
           if (!g) return reply({ ok: false, error: 'Unknown game.' });
+          // Fold any benched/spectator players back in before (re)starting a game,
+          // so a previous game's spectators do not stay stale.
+          const merged = [...room.players];
+          for (const p of [...(room.bench || []), ...(room.watchers || [])]) {
+            if (!merged.some((x) => x.id === p.id)) merged.push({ ...p });
+          }
+          room.players = merged;
+          room.bench = [];
+          room.watchers = [];
           const disconnected = room.players.filter((p) => !p.connected);
-          room.bench = [...(room.bench || []), ...disconnected];
+          room.bench = disconnected;
           room.players = room.players.filter((p) => p.connected);
           const n = room.players.length;
           if (n < g.minPlayers) {
@@ -326,7 +332,7 @@ io.on('connection', (socket) => {
         if (data.type === 'backToLobby') {
           const merged = [...room.players];
           for (const p of [...(room.bench || []), ...(room.watchers || [])]) {
-            if (!merged.some((x) => x.id === p.id)) merged.push({ ...p, connected: false, spectator: false });
+            if (!merged.some((x) => x.id === p.id)) merged.push({ ...p });
           }
           room.players = merged;
           room.bench = [];
