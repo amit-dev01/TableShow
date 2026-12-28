@@ -70,6 +70,16 @@ const getRoom = (code) => rooms.get(code) || null;
 const touch = (room) => {
   room.lastActive = Date.now();
 };
+
+// Fold benched (disconnected) players back into the active roster.
+function mergeBench(room) {
+  const merged = [...room.players];
+  for (const p of room.bench || []) {
+    if (!merged.some((x) => x.id === p.id)) merged.push({ ...p });
+  }
+  room.players = merged;
+  room.bench = [];
+}
 const normCode = (c) => String(c || '').trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
 
 function cleanupRooms() {
@@ -249,7 +259,7 @@ io.on('connection', (socket) => {
       benched.socketId = socket.id;
       benched.connected = true;
       socket.data.role = 'player';
-      socket.data.code = code;
+      socket.data.code = room.code;
       socket.data.playerId = benched.id;
       touch(room);
       return reply({ ok: true, waiting: true, token: benched.token, playerId: benched.id, code: room.code });
@@ -309,13 +319,8 @@ io.on('connection', (socket) => {
         if (data.type === 'startGame') {
           const g = games.byId[data.gameId];
           if (!g) return reply({ ok: false, error: 'Unknown game.' });
-          // Fold benched players back in before (re)starting a game.
-          const merged = [...room.players];
-          for (const p of room.bench || []) {
-            if (!merged.some((x) => x.id === p.id)) merged.push({ ...p });
-          }
-          room.players = merged;
-          room.bench = [];
+          // Fold benched players back in, then bench whoever is still offline.
+          mergeBench(room);
           const disconnected = room.players.filter((p) => !p.connected);
           room.bench = disconnected;
           room.players = room.players.filter((p) => p.connected);
@@ -335,12 +340,7 @@ io.on('connection', (socket) => {
         }
 
         if (data.type === 'backToLobby') {
-          const merged = [...room.players];
-          for (const p of room.bench || []) {
-            if (!merged.some((x) => x.id === p.id)) merged.push({ ...p });
-          }
-          room.players = merged;
-          room.bench = [];
+          mergeBench(room);
           room.gameId = null;
           room.state = null;
           room.scores = {};
@@ -352,26 +352,6 @@ io.on('connection', (socket) => {
         if (data.type === 'game') {
           const g = games.byId[room.gameId];
           if (!g) return reply({ ok: false, error: 'No game is running.' });
-          // Fold connected benched players back in when starting the next Impostor round.
-          if (
-            room.gameId === 'impostor' &&
-            data.action === 'nextRound' &&
-            room.state &&
-            room.state.phase === 'reveal' &&
-            room.state.result &&
-            (room.bench || []).length
-          ) {
-            const stay = [];
-            for (const b of room.bench) {
-              if (b.connected && !room.players.some((p) => p.id === b.id)) {
-                room.players.push({ ...b });
-                room.scores[b.id] = room.scores[b.id] || 0;
-              } else {
-                stay.push(b);
-              }
-            }
-            room.bench = stay;
-          }
           const res = g.onScreenAction(room, data.action, data);
           if (res.ok) pushRoom(room);
           return reply(res);
