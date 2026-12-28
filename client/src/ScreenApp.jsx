@@ -171,6 +171,26 @@ function GameHud({ state, remaining }) {
   let info = '';
   let timer = null;
   let tone = '';
+  let extra = null;
+  const reasonText = (r) =>
+    ({
+      tie: 'Tied again on the revote — the impostor slips away.',
+      'no-votes': 'No votes were cast — the impostor slips away.',
+      'wrong-vote': `${nameOf(r.outId)} was innocent. The impostor walks free.`,
+      caught: r.guess ? 'The impostor guessed the word wrong.' : 'The impostor failed to guess in time.',
+      steal: 'The impostor guessed the word and stole the win!',
+      'impostor-left': 'The impostor left the table.',
+    }[r.reason] || '');
+  const hintsStrip =
+    gid === 'impostor' && Array.isArray(g.hints) && g.hints.length > 0 ? (
+      <div className="hud-hints">
+        {g.hints.map((h, i) => (
+          <span className="hud-hint-chip" key={i}>
+            <b>{nameOf(h.pid)}:</b> {h.text}
+          </span>
+        ))}
+      </div>
+    ) : null;
 
   if (gid === 'impostor') {
     if (g.phase === 'reveal' && !g.reveal) {
@@ -182,28 +202,69 @@ function GameHud({ state, remaining }) {
       const last = g.hints[g.hints.length - 1];
       const cur = g.order[g.hintIdx];
       title = last ? `“${last.text}”` : 'One hint each';
-      info = last ? `${nameOf(last.pid)}${cur ? ' · ' + nameOf(cur) + ' is thinking…' : ' · last hint'}` : 'Give a clue about the secret word.';
+      info = last ? `${nameOf(last.pid)}${cur ? ' · ' + nameOf(cur) + ' is thinking…' : ' · last hint'}` : 'Give a clue without saying the secret word.';
+      extra = g.hints.length > 1 ? hintsStrip : null;
     } else if (g.phase === 'discuss') {
       tag = `ROUND ${g.round} · DISCUSS`;
       title = 'Talk it out';
       timer = remaining;
-      info = 'Then vote. Watch who is too quiet or too sure.';
+      info = 'Compare the hints. Watch who sounds too sure or too vague.';
+      extra = hintsStrip;
     } else if (g.phase === 'vote') {
-      tag = `ROUND ${g.round} · VOTE`;
-      title = 'Who is the impostor?';
-      info = `${g.votedIn} / ${g.totalPlayers} votes in`;
+      tag = g.revote ? `ROUND ${g.round} · REVOTE` : `ROUND ${g.round} · VOTE`;
+      title = g.revote ? 'Tie! Vote between the top suspects' : 'Who is the impostor?';
+      const tiedNames = g.revote && Array.isArray(g.candidates) ? g.candidates.map(nameOf).join(' vs ') : '';
+      info = `${tiedNames ? tiedNames + ' · ' : ''}${g.votedIn} / ${g.totalPlayers} votes in`;
+      extra = hintsStrip;
     } else if (g.phase === 'guess') {
       tag = 'CAUGHT!';
       title = `${nameOf(g.impostorId)} is the impostor!`;
-      info = 'One guess to steal the win. Check your phone.';
+      timer = remaining;
+      info = 'One guess from 6 choices to steal the win.';
+      extra = Array.isArray(g.guessOptions) ? (
+        <div className="hud-opts">
+          {g.guessOptions.map((w) => (
+            <span className="hud-opt-chip" key={w}>
+              {w}
+            </span>
+          ))}
+        </div>
+      ) : null;
     } else if (g.phase === 'reveal' && g.reveal) {
       const rv = g.reveal;
       const r = rv.result || {};
       const crewWins = r.winner === 'crew';
+      const why = reasonText(r);
+      const votes = Object.entries(rv.votes || {});
       tag = `ROUND ${g.round} · RESULT`;
       title = crewWins ? 'Crew wins!' : 'Impostor wins!';
       tone = crewWins ? 'good' : 'bad';
-      info = `The impostor: ${nameOf(rv.impostorId)} · The word: ${rv.word}`;
+      info = `${why} Impostor: ${nameOf(rv.impostorId)} · Word: ${rv.word}${rv.category ? ` (${rv.category})` : ''}`;
+      extra = (
+        <div className="hud-reveal-meta">
+          {rv.hint && (
+            <div className="hud-subline">
+              Impostor hint: <b>{rv.hint}</b>
+              {r.guess ? (
+                <>
+                  {' '}
+                  · Guess: <b>{r.guess}</b> {r.guessCorrect ? '✅' : '❌'}
+                </>
+              ) : null}
+            </div>
+          )}
+          {hintsStrip}
+          {votes.length > 0 && (
+            <div className="hud-votes">
+              {votes.map(([v, t]) => (
+                <span className="hud-vote-chip" key={v}>
+                  {nameOf(v)} → {nameOf(t)}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      );
     }
   } else if (gid === 'clue') {
     const teamName = g.team === 'red' ? 'Team Red' : 'Team Blue';
@@ -256,6 +317,7 @@ function GameHud({ state, remaining }) {
       {timer != null ? <div className={'hud-timer' + (timer < 15000 ? ' low' : '')}>{fmtTime(timer)}</div> : title && <div className="hud-title">{title}</div>}
       {timer != null && title && <div className="hud-title small">{title}</div>}
       {info && <div className="hud-info">{info}</div>}
+      {extra}
     </div>
   );
 }
@@ -619,6 +681,13 @@ function BottomBar({ state, players, gameAction, startGame, backToLobby }) {
   const nameOf = (id) => (players.find((p) => p.id === id) || {}).name || '?';
 
   if (gid === 'impostor') {
+    if (g.phase === 'reveal' && !g.reveal) {
+      return (
+        <button className="btn" onClick={() => gameAction('skipReveal')}>
+          Skip role check
+        </button>
+      );
+    }
     if (g.phase === 'hints' || g.phase === 'discuss') {
       return (
         <button className="btn primary big" onClick={() => gameAction('startVote')}>
@@ -628,12 +697,27 @@ function BottomBar({ state, players, gameAction, startGame, backToLobby }) {
     }
     if (g.phase === 'vote') {
       return (
-        <div className="status-pill">
-          Voting… {g.votedIn} / {g.totalPlayers} votes in
-        </div>
+        <>
+          <div className="status-pill">
+            {g.revote ? 'Revote… ' : 'Voting… '}
+            {g.votedIn} / {g.totalPlayers} votes in
+          </div>
+          <button className="btn" onClick={() => gameAction('endVote')}>
+            End vote now
+          </button>
+        </>
       );
     }
-    if (g.phase === 'guess') return <div className="status-pill">Waiting for the impostor’s guess…</div>;
+    if (g.phase === 'guess') {
+      return (
+        <>
+          <div className="status-pill">Waiting for the impostor’s guess…</div>
+          <button className="btn" onClick={() => gameAction('skipGuess')}>
+            Skip guess
+          </button>
+        </>
+      );
+    }
     if (g.phase === 'reveal' && g.reveal) {
       return (
         <button className="btn primary big" onClick={() => gameAction('nextRound')}>
@@ -831,7 +915,7 @@ export default function ScreenApp({ code: initialCode }) {
       setCelebrate((c) => [...c.slice(-40), ...hits.map((id) => ({ id, t }))]);
     }
 
-    const vKey = state.gameId + ':' + (g ? g.round : 0);
+    const vKey = state.gameId + ':' + (g ? g.round : 0) + ':' + (g && g.voteSerial ? g.voteSerial : 0);
     if (vKey !== prevVoteKey.current) {
       prevVoteKey.current = vKey;
       prevVotes.current = {};
@@ -965,7 +1049,7 @@ export default function ScreenApp({ code: initialCode }) {
           celebrate={celebrate}
           votes={voteEvents}
           evictedId={evictedId}
-          voteRound={state.gameId + ':' + (g && g.round ? g.round : 0)}
+          voteRound={state.gameId + ':' + (g && g.round ? g.round : 0) + ':' + (g && g.voteSerial ? g.voteSerial : 0)}
           scareAt={scareAt}
         />
       </div>

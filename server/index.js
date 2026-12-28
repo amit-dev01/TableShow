@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -6,8 +7,25 @@ import express from 'express';
 import { Server } from 'socket.io';
 import QRCode from 'qrcode';
 import games from './games/index.js';
+import WORDS from './words.js';
+import { createDeck, prefetch } from './wordGenerator.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ENV_PATH = path.join(__dirname, '..', '.env');
+if (fs.existsSync(ENV_PATH)) {
+  for (const line of fs.readFileSync(ENV_PATH, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let val = trimmed.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (process.env[key] === undefined) process.env[key] = val;
+  }
+}
 const DIST = path.join(__dirname, '..', 'dist');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1');
@@ -28,6 +46,7 @@ function makeCode() {
 }
 
 function createRoom() {
+  const impostorDeck = createDeck(WORDS);
   const room = {
     code: makeCode(),
     screenId: null,
@@ -36,12 +55,14 @@ function createRoom() {
     scores: {},
     gameId: null,
     state: null,
+    impostorDeck,
     qr: null,
     joinUrl: '',
     createdAt: Date.now(),
     lastActive: Date.now(),
   };
   rooms.set(room.code, room);
+  prefetch(impostorDeck);
   return room;
 }
 
@@ -331,6 +352,26 @@ io.on('connection', (socket) => {
         if (data.type === 'game') {
           const g = games.byId[room.gameId];
           if (!g) return reply({ ok: false, error: 'No game is running.' });
+          // Fold connected benched players back in when starting the next Impostor round.
+          if (
+            room.gameId === 'impostor' &&
+            data.action === 'nextRound' &&
+            room.state &&
+            room.state.phase === 'reveal' &&
+            room.state.result &&
+            (room.bench || []).length
+          ) {
+            const stay = [];
+            for (const b of room.bench) {
+              if (b.connected && !room.players.some((p) => p.id === b.id)) {
+                room.players.push({ ...b });
+                room.scores[b.id] = room.scores[b.id] || 0;
+              } else {
+                stay.push(b);
+              }
+            }
+            room.bench = stay;
+          }
           const res = g.onScreenAction(room, data.action, data);
           if (res.ok) pushRoom(room);
           return reply(res);

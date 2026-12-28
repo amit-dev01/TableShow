@@ -16,12 +16,40 @@ function RoleChip({ g }) {
     return (
       <div className="role-chip imp">
         🕶️ You are the IMPOSTOR
-        {g.hint && <div className="imp-hint">Hint: {g.hint}</div>}
+        {(g.category || g.hint) && (
+          <div className="imp-hint">
+            {g.category && <span>{g.category}</span>}
+            {g.category && g.hint && ' · '}
+            {g.hint && (
+              <>
+                Hint: <b>{g.hint}</b>
+              </>
+            )}
+          </div>
+        )}
       </div>
     );
   return (
     <div className="role-chip crew">
       Your word: <b>{g.word}</b>
+    </div>
+  );
+}
+
+function HintsCard({ hints, nameOf, avOf }) {
+  if (!Array.isArray(hints) || !hints.length) return null;
+  return (
+    <div className="card">
+      <div className="label">HINTS SO FAR</div>
+      {hints.map((h, i) => (
+        <div className="hint-row" key={i}>
+          <AvatarDot avatar={avOf(h.pid)} size={26} />
+          <div>
+            <b>{nameOf(h.pid)}</b>
+            <p>{h.text}</p>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -66,9 +94,15 @@ function ImpostorPhone({ g, players, act, remain, youId }) {
           <div className="role-card imp">
             <span className="label">YOUR ROLE</span>
             <div className="big-word">IMPOSTOR</div>
+            {g.category && (
+              <>
+                <span className="label">CATEGORY</span>
+                <div className="cat-chip">{g.category}</div>
+              </>
+            )}
             {g.hint && (
               <>
-                <span className="label">YOUR HINT</span>
+                <span className="label">SUBTLE HINT</span>
                 <p className="imp-hint-big">{g.hint}</p>
               </>
             )}
@@ -118,20 +152,7 @@ function ImpostorPhone({ g, players, act, remain, youId }) {
             <p className="muted">Listen to the hints and think.</p>
           </div>
         )}
-        {g.hints.length > 0 && (
-          <div className="card">
-            <div className="label">HINTS SO FAR</div>
-            {g.hints.map((h, i) => (
-              <div className="hint-row" key={i}>
-                <AvatarDot avatar={avOf(h.pid)} size={26} />
-                <div>
-                  <b>{nameOf(h.pid)}</b>
-                  <p>{h.text}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <HintsCard hints={g.hints} nameOf={nameOf} avOf={avOf} />
       </div>
     );
   }
@@ -145,15 +166,22 @@ function ImpostorPhone({ g, players, act, remain, youId }) {
           <div className="timer">{remain != null ? fmtTime(remain) : '—'}</div>
           <p className="muted">Talk! Ask questions. Defend yourself.</p>
         </div>
+        <HintsCard hints={g.hints} nameOf={nameOf} avOf={avOf} />
       </div>
     );
   }
 
   if (g.phase === 'vote') {
-    const targets = players.filter((p) => p.id !== youId);
+    const revoteIds = g.revote && Array.isArray(g.candidates) ? new Set(g.candidates) : null;
+    const targets = players.filter((p) => p.id !== youId && (!revoteIds || revoteIds.has(p.id)));
     return (
       <div className="phone-body">
         <RoleChip g={g} />
+        {g.revote && (
+          <div className="revote-banner">
+            <b>REVOTE!</b> Tied: {(g.candidates || []).map(nameOf).join(' vs ')}
+          </div>
+        )}
         {g.myVote ? (
           <div className="card center-text">
             <h2 className="ph-title">Vote locked</h2>
@@ -166,7 +194,7 @@ function ImpostorPhone({ g, players, act, remain, youId }) {
           </div>
         ) : (
           <div>
-            <h2 className="ph-title">Who is the impostor?</h2>
+            <h2 className="ph-title">{g.revote ? 'Break the tie!' : 'Who is the impostor?'}</h2>
             <p className="muted">Tap a player. Your vote is final.</p>
             <div className="vote-grid">
               {targets.map((p) => (
@@ -183,6 +211,7 @@ function ImpostorPhone({ g, players, act, remain, youId }) {
             </div>
           </div>
         )}
+        <HintsCard hints={g.hints} nameOf={nameOf} avOf={avOf} />
       </div>
     );
   }
@@ -193,6 +222,7 @@ function ImpostorPhone({ g, players, act, remain, youId }) {
         <div className="phone-body">
           <div className="role-card imp">
             <div className="big-word">CAUGHT!</div>
+            <div className="timer small">{remain != null ? fmtTime(remain) : '—'}</div>
             <p>Guess the secret word to steal the win.</p>
           </div>
           <div className="option-grid">
@@ -208,6 +238,7 @@ function ImpostorPhone({ g, players, act, remain, youId }) {
     return (
       <div className="phone-body center">
         <h2 className="ph-title">You caught the impostor!</h2>
+        <div className="timer">{remain != null ? fmtTime(remain) : '—'}</div>
         <p className="muted">But they get one guess. Wait and hope they get it wrong…</p>
       </div>
     );
@@ -220,10 +251,20 @@ function ImpostorPhone({ g, players, act, remain, youId }) {
     const iAmImpostor = g.role === 'impostor';
     const win = iAmImpostor ? !crewWins : crewWins;
     const pts = (rv.earned && rv.earned[youId]) || 0;
+    const why =
+      {
+        tie: 'Tied again on the revote — impostor escaped.',
+        'no-votes': 'No votes were cast — impostor escaped.',
+        'wrong-vote': `${nameOf(r.outId)} was innocent.`,
+        caught: r.guess ? `Guessed “${r.guess}” — wrong!` : 'Did not guess in time.',
+        steal: `Guessed “${r.guess}” and stole the win!`,
+        'impostor-left': 'The impostor left the table.',
+      }[r.reason] || '';
     return (
       <div className="phone-body">
         <div className={'role-card ' + (win ? 'crew' : 'imp')}>
           <div className="big-word">{win ? 'YOU WIN! 🎉' : 'YOU LOSE'}</div>
+          {why && <p>{why}</p>}
           <p>{pts ? `+${pts} points` : 'No points this round.'}</p>
         </div>
         <div className="card center-text">
@@ -233,6 +274,13 @@ function ImpostorPhone({ g, players, act, remain, youId }) {
           </p>
           <div className="label">THE WORD WAS</div>
           <div className="big-word small">{rv.word}</div>
+          {(rv.category || rv.hint) && (
+            <p className="muted">
+              {rv.category}
+              {rv.category && rv.hint ? ' · ' : ''}
+              {rv.hint ? `Impostor hint: “${rv.hint}”` : ''}
+            </p>
+          )}
         </div>
         <p className="muted center-text">Look at the big screen for the full result.</p>
       </div>
