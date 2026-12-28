@@ -524,6 +524,7 @@ export default function PlayApp({ code }) {
   const [fatal, setFatal] = useState(code ? null : 'No room code. Scan the QR code again.');
   const [flashMsg, setFlashMsg] = useState(null);
   const [connStatus, setConnStatus] = useState('connected');
+  const [waiting, setWaiting] = useState(false);
   const [now, setNow] = useState(Date.now());
   const socketRef = useRef(null);
   const flashTimer = useRef(null);
@@ -548,6 +549,7 @@ export default function PlayApp({ code }) {
       if (res && res.ok) {
         localStorage.setItem('ts_token_' + code, res.token);
         setNeedJoin(false);
+        setWaiting(!!res.waiting);
         setErr(null);
         setFatal(null);
       } else {
@@ -580,6 +582,7 @@ export default function PlayApp({ code }) {
     s.on('connect_error', () => setConnStatus('reconnecting'));
     s.on('player:state', (st) => {
       setState(st);
+      setWaiting(false);
       setNeedJoin(false);
       if (st.game && typeof st.game.remainingMs === 'number') setDeadline(Date.now() + st.game.remainingMs);
       else setDeadline(null);
@@ -620,6 +623,28 @@ export default function PlayApp({ code }) {
           <a className="btn primary big" href="/">
             Go to home
           </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (waiting && !state) {
+    return (
+      <div className="play">
+        {connStatus !== 'connected' && (
+          <div className="conn-banner">
+            Reconnecting to the room…
+            <button className="btn small" onClick={() => socketRef.current && socketRef.current.connect()}>
+              Retry
+            </button>
+          </div>
+        )}
+        <div className="phone-body center">
+          <div className="role-card crew">
+            <span className="label">GAME IN PROGRESS</span>
+            <div className="big-word">Please wait</div>
+            <p>You will play in the next lobby.</p>
+          </div>
         </div>
       </div>
     );

@@ -33,7 +33,6 @@ function createRoom() {
     screenId: null,
     players: [],
     bench: [],
-    watchers: [],
     scores: {},
     gameId: null,
     state: null,
@@ -58,7 +57,7 @@ function cleanupRooms() {
     const active =
       room.screenId ||
       room.players.some((p) => p.connected) ||
-      (room.watchers || []).some((p) => p.connected);
+      (room.bench || []).some((p) => p.connected);
     if (!active && now - room.lastActive > ROOM_TTL_MS) rooms.delete(code);
   }
 }
@@ -162,11 +161,6 @@ function pushRoom(room) {
     const s = io.sockets.sockets.get(p.socketId);
     if (s) s.emit('player:state', playerView(room, p));
   }
-  for (const w of room.watchers || []) {
-    if (!w.socketId) continue;
-    const s = io.sockets.sockets.get(w.socketId);
-    if (s) s.emit('player:state', playerView(room, w));
-  }
 }
 
 // ---------- sockets ----------
@@ -227,26 +221,17 @@ io.on('connection', (socket) => {
       return;
     }
 
-    // Rejoin a benched player as a spectator during a running game.
+    // A benched player rejoining during a game waits for the next lobby.
     const benchedIdx = (room.bench || []).findIndex((p) => p.token === token);
     if (benchedIdx !== -1) {
-      const benched = room.bench.splice(benchedIdx, 1)[0];
-      let watcher = (room.watchers || []).find((w) => w.token === token);
-      if (!watcher) {
-        watcher = { ...benched, connected: true, socketId: socket.id };
-        room.watchers = room.watchers || [];
-        room.watchers.push(watcher);
-      } else {
-        watcher.socketId = socket.id;
-        watcher.connected = true;
-      }
+      const benched = room.bench[benchedIdx];
+      benched.socketId = socket.id;
+      benched.connected = true;
       socket.data.role = 'player';
-      socket.data.code = room.code;
-      socket.data.playerId = watcher.id;
+      socket.data.code = code;
+      socket.data.playerId = benched.id;
       touch(room);
-      reply({ ok: true, token: watcher.token, playerId: watcher.id, code: room.code });
-      pushRoom(room);
-      return;
+      return reply({ ok: true, waiting: true });
     }
 
     // New player.
@@ -302,10 +287,9 @@ io.on('connection', (socket) => {
         if (data.type === 'startGame') {
           const g = games.byId[data.gameId];
           if (!g) return reply({ ok: false, error: 'Unknown game.' });
-          // Fold any benched/spectator players back in before (re)starting a game,
-          // so a previous game's spectators do not stay stale.
+          // Fold benched players back in before (re)starting a game.
           const merged = [...room.players];
-          for (const p of [...(room.bench || []), ...(room.watchers || [])]) {
+          for (const p of room.bench || []) {
             if (!merged.some((x) => x.id === p.id)) merged.push({ ...p });
           }
           room.players = merged;
@@ -331,7 +315,7 @@ io.on('connection', (socket) => {
 
         if (data.type === 'backToLobby') {
           const merged = [...room.players];
-          for (const p of [...(room.bench || []), ...(room.watchers || [])]) {
+          for (const p of room.bench || []) {
             if (!merged.some((x) => x.id === p.id)) merged.push({ ...p });
           }
           room.players = merged;
@@ -357,9 +341,6 @@ io.on('connection', (socket) => {
       }
 
       if (socket.data.role === 'player') {
-        if (!room.players.some((p) => p.id === socket.data.playerId)) {
-          return reply({ ok: false, error: 'You are watching this round. Wait for the next lobby.' });
-        }
         const g = games.byId[room.gameId];
         if (!g) return reply({ ok: false, error: 'No game is running.' });
         const res = g.onPlayerAction(room, socket.data.playerId, data.action, data);
@@ -393,12 +374,11 @@ io.on('connection', (socket) => {
         pushRoom(room);
         return;
       }
-      const w = (room.watchers || []).find((x) => x.id === socket.data.playerId);
-      if (w && w.socketId === socket.id) {
-        w.connected = false;
-        w.socketId = null;
+      const b = (room.bench || []).find((x) => x.id === socket.data.playerId);
+      if (b && b.socketId === socket.id) {
+        b.connected = false;
+        b.socketId = null;
         touch(room);
-        pushRoom(room);
       }
     }
   });
