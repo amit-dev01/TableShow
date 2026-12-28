@@ -32,6 +32,8 @@ function createRoom() {
     code: makeCode(),
     screenId: null,
     players: [],
+    bench: [],
+    watchers: [],
     scores: {},
     gameId: null,
     state: null,
@@ -53,7 +55,10 @@ const normCode = (c) => String(c || '').trim().toUpperCase().replace(/[^A-Z]/g, 
 function cleanupRooms() {
   const now = Date.now();
   for (const [code, room] of rooms) {
-    const active = room.screenId || room.players.some((p) => p.connected);
+    const active =
+      room.screenId ||
+      room.players.some((p) => p.connected) ||
+      (room.watchers || []).some((p) => p.connected);
     if (!active && now - room.lastActive > ROOM_TTL_MS) rooms.delete(code);
   }
 }
@@ -157,6 +162,11 @@ function pushRoom(room) {
     const s = io.sockets.sockets.get(p.socketId);
     if (s) s.emit('player:state', playerView(room, p));
   }
+  for (const w of room.watchers || []) {
+    if (!w.socketId) continue;
+    const s = io.sockets.sockets.get(w.socketId);
+    if (s) s.emit('player:state', playerView(room, w));
+  }
 }
 
 // ---------- sockets ----------
@@ -202,44 +212,78 @@ io.on('connection', (socket) => {
     if (!room) return reply({ ok: false, error: 'That room does not exist. Check the code.' });
 
     const token = typeof payload.token === 'string' ? payload.token : null;
-    let player = token ? room.players.find((p) => p.token === token) : null;
 
-    if (!player) {
-      if (room.gameId) return reply({ ok: false, error: 'A game is running. Wait for the next lobby.' });
-      if (room.players.length >= MAX_PLAYERS) return reply({ ok: false, error: 'This room is full.' });
-      const raw = String((payload && payload.name) || '').replace(/\s+/g, ' ').trim().slice(0, 14);
-      if (!raw) return reply({ ok: false, error: 'Type your name first.' });
-      let name = raw;
-      let k = 2;
-      while (room.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
-        name = `${raw.slice(0, 12)} ${k}`.trim();
-        k++;
-      }
-      let avatar = Number.isInteger(payload && payload.avatar) ? payload.avatar : -1;
-      if (avatar < 0 || avatar >= AVATAR_COUNT || room.players.some((p) => p.avatar === avatar)) {
-        avatar = 0;
-        for (let i = 0; i < AVATAR_COUNT; i++) {
-          if (!room.players.some((p) => p.avatar === i)) {
-            avatar = i;
-            break;
-          }
-        }
-      }
-      player = {
-        id: crypto.randomUUID(),
-        token: crypto.randomUUID(),
-        name,
-        avatar,
-        socketId: socket.id,
-        connected: true,
-        joinedAt: Date.now(),
-      };
-      room.players.push(player);
-      room.scores[player.id] = 0;
-    } else {
+    // Rejoin an active player.
+    let player = token ? room.players.find((p) => p.token === token) : null;
+    if (player) {
       player.socketId = socket.id;
       player.connected = true;
+      socket.data.role = 'player';
+      socket.data.code = room.code;
+      socket.data.playerId = player.id;
+      touch(room);
+      reply({ ok: true, token: player.token, playerId: player.id, code: room.code });
+      pushRoom(room);
+      return;
     }
+
+    // Rejoin a benched player as a spectator during a running game.
+    const benched = token ? (room.bench || []).find((p) => p.token === token) : null;
+    if (benched) {
+      let watcher = (room.watchers || []).find((w) => w.token === token);
+      if (!watcher) {
+        watcher = { ...benched, connected: true, socketId: socket.id, spectator: true };
+        room.watchers = room.watchers || [];
+        room.watchers.push(watcher);
+      } else {
+        watcher.socketId = socket.id;
+        watcher.connected = true;
+      }
+      socket.data.role = 'player';
+      socket.data.code = room.code;
+      socket.data.playerId = watcher.id;
+      touch(room);
+      reply({ ok: true, token: watcher.token, playerId: watcher.id, code: room.code });
+      pushRoom(room);
+      return;
+    }
+
+    // New player.
+    if (room.gameId) return reply({ ok: false, error: 'A game is running. Wait for the next lobby.' });
+    if (room.players.length >= MAX_PLAYERS) return reply({ ok: false, error: 'This room is full.' });
+    const raw = String((payload && payload.name) || '').replace(/\s+/g, ' ').trim().slice(0, 14);
+    if (!raw) return reply({ ok: false, error: 'Type your name first.' });
+    let name = raw;
+    let k = 2;
+    while (
+      room.players.some((p) => p.name.toLowerCase() === name.toLowerCase()) ||
+      (room.bench || []).some((p) => p.name.toLowerCase() === name.toLowerCase())
+    ) {
+      name = `${raw.slice(0, 12)} ${k}`.trim();
+      k++;
+    }
+    let avatar = Number.isInteger(payload && payload.avatar) ? payload.avatar : -1;
+    if (avatar < 0 || avatar >= AVATAR_COUNT || room.players.some((p) => p.avatar === avatar)) {
+      avatar = 0;
+      for (let i = 0; i < AVATAR_COUNT; i++) {
+        if (!room.players.some((p) => p.avatar === i)) {
+          avatar = i;
+          break;
+        }
+      }
+    }
+    player = {
+      id: crypto.randomUUID(),
+      token: crypto.randomUUID(),
+      name,
+      avatar,
+      socketId: socket.id,
+      connected: true,
+      joinedAt: Date.now(),
+      spectator: false,
+    };
+    room.players.push(player);
+    room.scores[player.id] = 0;
 
     socket.data.role = 'player';
     socket.data.code = room.code;
@@ -261,6 +305,8 @@ io.on('connection', (socket) => {
         if (data.type === 'startGame') {
           const g = games.byId[data.gameId];
           if (!g) return reply({ ok: false, error: 'Unknown game.' });
+          const disconnected = room.players.filter((p) => !p.connected);
+          room.bench = [...(room.bench || []), ...disconnected];
           room.players = room.players.filter((p) => p.connected);
           const n = room.players.length;
           if (n < g.minPlayers) {
@@ -278,9 +324,17 @@ io.on('connection', (socket) => {
         }
 
         if (data.type === 'backToLobby') {
+          const merged = [...room.players];
+          for (const p of [...(room.bench || []), ...(room.watchers || [])]) {
+            if (!merged.some((x) => x.id === p.id)) merged.push({ ...p, connected: false, spectator: false });
+          }
+          room.players = merged;
+          room.bench = [];
+          room.watchers = [];
           room.gameId = null;
           room.state = null;
           room.scores = {};
+          for (const p of room.players) room.scores[p.id] = 0;
           pushRoom(room);
           return reply({ ok: true });
         }
@@ -297,6 +351,9 @@ io.on('connection', (socket) => {
       }
 
       if (socket.data.role === 'player') {
+        if (!room.players.some((p) => p.id === socket.data.playerId)) {
+          return reply({ ok: false, error: 'You are watching this round. Wait for the next lobby.' });
+        }
         const g = games.byId[room.gameId];
         if (!g) return reply({ ok: false, error: 'No game is running.' });
         const res = g.onPlayerAction(room, socket.data.playerId, data.action, data);
@@ -326,6 +383,14 @@ io.on('connection', (socket) => {
       if (p && p.socketId === socket.id) {
         p.connected = false;
         p.socketId = null;
+        touch(room);
+        pushRoom(room);
+        return;
+      }
+      const w = (room.watchers || []).find((x) => x.id === socket.data.playerId);
+      if (w && w.socketId === socket.id) {
+        w.connected = false;
+        w.socketId = null;
         touch(room);
         pushRoom(room);
       }

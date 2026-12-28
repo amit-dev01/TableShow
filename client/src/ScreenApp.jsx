@@ -691,6 +691,7 @@ export default function ScreenApp({ code: initialCode }) {
       return true;
     }
   });
+  const [connStatus, setConnStatus] = useState('connected');
   const audioRef = useRef(null);
   const toastTimer = useRef(null);
 
@@ -734,9 +735,10 @@ export default function ScreenApp({ code: initialCode }) {
   };
 
   useEffect(() => {
-    const s = io();
+    const s = io({ reconnection: true, reconnectionAttempts: Infinity, reconnectionDelay: 1000, reconnectionDelayMax: 5000 });
     socketRef.current = s;
     s.on('connect', () => {
+      setConnStatus('connected');
       if (codeRef.current) {
         s.emit('screen:join', { code: codeRef.current }, (res) => {
           if (!res || !res.ok) setFatal((res && res.error) || 'Could not open the room.');
@@ -753,8 +755,17 @@ export default function ScreenApp({ code: initialCode }) {
         });
       }
     });
+    s.on('disconnect', () => setConnStatus('reconnecting'));
+    s.on('connect_error', () => setConnStatus('reconnecting'));
     s.on('screen:state', (st) => setState(st));
-    return () => s.close();
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && !s.connected) s.connect();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      s.close();
+    };
   }, []);
 
   useEffect(() => {
@@ -878,6 +889,11 @@ export default function ScreenApp({ code: initialCode }) {
       <div className="fatal">
         <h1>TableShow</h1>
         <p>Connecting…</p>
+        {connStatus !== 'connected' && (
+          <button className="btn primary big" onClick={() => socketRef.current && socketRef.current.connect()}>
+            Retry connection
+          </button>
+        )}
       </div>
     );
   }
@@ -912,6 +928,14 @@ export default function ScreenApp({ code: initialCode }) {
       </div>
       <audio ref={audioRef} src="/audio/mystery-loop.mp3" loop preload="auto" />
       <div className="screen-ui">
+        {connStatus !== 'connected' && (
+          <div className="conn-banner">
+            Reconnecting to the room…
+            <button className="btn small" onClick={() => socketRef.current && socketRef.current.connect()}>
+              Retry
+            </button>
+          </div>
+        )}
         <TopBar state={state} onLobby={backToLobby} musicOn={musicOn} onToggleMusic={() => setMusicOn((v) => !v)} />
         {!g && <LobbyLeft state={state} selected={selected} setSelected={setSelected} onStart={startGame} />}
         {!g && <PlayerList players={players} />}

@@ -523,6 +523,7 @@ export default function PlayApp({ code }) {
   const [err, setErr] = useState(null);
   const [fatal, setFatal] = useState(code ? null : 'No room code. Scan the QR code again.');
   const [flashMsg, setFlashMsg] = useState(null);
+  const [connStatus, setConnStatus] = useState('connected');
   const [now, setNow] = useState(Date.now());
   const socketRef = useRef(null);
   const flashTimer = useRef(null);
@@ -568,19 +569,29 @@ export default function PlayApp({ code }) {
 
   useEffect(() => {
     if (!code) return;
-    const s = io();
+    const s = io({ reconnection: true, reconnectionAttempts: Infinity, reconnectionDelay: 1000, reconnectionDelayMax: 5000 });
     socketRef.current = s;
     s.on('connect', () => {
+      setConnStatus('connected');
       const token = localStorage.getItem('ts_token_' + code);
       if (token) tryJoin({ token });
     });
+    s.on('disconnect', () => setConnStatus('reconnecting'));
+    s.on('connect_error', () => setConnStatus('reconnecting'));
     s.on('player:state', (st) => {
       setState(st);
       setNeedJoin(false);
       if (st.game && typeof st.game.remainingMs === 'number') setDeadline(Date.now() + st.game.remainingMs);
       else setDeadline(null);
     });
-    return () => s.close();
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && !s.connected) s.connect();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      s.close();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code]);
 
@@ -621,6 +632,14 @@ export default function PlayApp({ code }) {
     };
     return (
       <div className="play">
+        {connStatus !== 'connected' && (
+          <div className="conn-banner">
+            Reconnecting to the room…
+            <button className="btn small" onClick={() => socketRef.current && socketRef.current.connect()}>
+              Retry
+            </button>
+          </div>
+        )}
         <div className="join-head">
           <div className="logo-mini">🎭 TableShow</div>
           <div className="pill">ROOM {code}</div>
@@ -665,6 +684,14 @@ export default function PlayApp({ code }) {
 
   return (
     <div className={'play game-' + (state.gameId || 'lobby')}>
+      {connStatus !== 'connected' && (
+        <div className="conn-banner">
+          Reconnecting to the room…
+          <button className="btn small" onClick={() => socketRef.current && socketRef.current.connect()}>
+            Retry
+          </button>
+        </div>
+      )}
       <div className="play-top">
         <span className="play-code">{code}</span>
         <span className="play-me">

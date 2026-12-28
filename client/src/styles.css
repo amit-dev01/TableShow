@@ -3414,3 +3414,22 @@ h3,
   pointer-events: none;
 }
 
+
+/* === reconnect banner === */
+.conn-banner {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9999;
+  background: #1f1a4f;
+  color: #fff;
+  padding: 8px 12px;
+  border-radius: 999px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+}
+.conn-banner .btn { padding: 4px 10px; font-size: 12px; }
