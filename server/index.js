@@ -71,13 +71,18 @@ const touch = (room) => {
   room.lastActive = Date.now();
 };
 
-// Fold benched (disconnected) players back into the active roster.
-function mergeBench(room) {
+// Combined active + benched roster without mutating room arrays.
+function combinedRoster(room) {
   const merged = [...room.players];
   for (const p of room.bench || []) {
     if (!merged.some((x) => x.id === p.id)) merged.push({ ...p });
   }
-  room.players = merged;
+  return merged;
+}
+
+// Fold benched (disconnected) players back into the active roster.
+function mergeBench(room) {
+  room.players = combinedRoster(room);
   room.bench = [];
 }
 const normCode = (c) => String(c || '').trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
@@ -236,7 +241,7 @@ io.on('connection', (socket) => {
     const room = getRoom(code);
     if (!room) return reply({ ok: false, error: 'That room does not exist. Check the code.' });
 
-    const token = typeof payload.token === 'string' ? payload.token : null;
+    const token = payload && typeof payload.token === 'string' ? payload.token : null;
 
     // Rejoin an active player.
     let player = token ? room.players.find((p) => p.token === token) : null;
@@ -253,7 +258,7 @@ io.on('connection', (socket) => {
     }
 
     // A benched player rejoining during a game waits for the next lobby.
-    const benchedIdx = (room.bench || []).findIndex((p) => p.token === token);
+    const benchedIdx = token ? (room.bench || []).findIndex((p) => p.token === token) : -1;
     if (benchedIdx !== -1) {
       const benched = room.bench[benchedIdx];
       benched.socketId = socket.id;
@@ -262,7 +267,33 @@ io.on('connection', (socket) => {
       socket.data.code = room.code;
       socket.data.playerId = benched.id;
       touch(room);
+      if (!room.gameId) {
+        room.bench.splice(benchedIdx, 1);
+        if (!room.players.some((p) => p.id === benched.id)) room.players.push(benched);
+        reply({ ok: true, token: benched.token, playerId: benched.id, code: room.code });
+        pushRoom(room);
+        return;
+      }
       return reply({ ok: true, waiting: true, token: benched.token, playerId: benched.id, code: room.code });
+    }
+
+    // Ignore duplicate join calls from a socket already bound to a player in this room.
+    if (socket.data.role === 'player' && socket.data.code === room.code && socket.data.playerId) {
+      const existing =
+        room.players.find((p) => p.id === socket.data.playerId) ||
+        (room.bench || []).find((p) => p.id === socket.data.playerId);
+      if (existing) {
+        existing.socketId = socket.id;
+        existing.connected = true;
+        touch(room);
+        const onBench = (room.bench || []).some((p) => p.id === existing.id);
+        if (onBench && room.gameId) {
+          return reply({ ok: true, waiting: true, token: existing.token, playerId: existing.id, code: room.code });
+        }
+        reply({ ok: true, token: existing.token, playerId: existing.id, code: room.code });
+        pushRoom(room);
+        return;
+      }
     }
 
     // New player.
@@ -319,18 +350,17 @@ io.on('connection', (socket) => {
         if (data.type === 'startGame') {
           const g = games.byId[data.gameId];
           if (!g) return reply({ ok: false, error: 'Unknown game.' });
-          // Fold benched players back in, then bench whoever is still offline.
-          mergeBench(room);
-          const disconnected = room.players.filter((p) => !p.connected);
-          room.bench = disconnected;
-          room.players = room.players.filter((p) => p.connected);
-          const n = room.players.length;
-          if (n < g.minPlayers) {
+          // Validate against connected players before mutating room.players / room.bench.
+          const roster = combinedRoster(room);
+          const active = roster.filter((p) => p.connected);
+          if (active.length < g.minPlayers) {
             return reply({ ok: false, error: `${g.name} needs at least ${g.minPlayers} players.` });
           }
-          if (n > g.maxPlayers) {
+          if (active.length > g.maxPlayers) {
             return reply({ ok: false, error: `${g.name} takes at most ${g.maxPlayers} players.` });
           }
+          room.players = active;
+          room.bench = roster.filter((p) => !p.connected);
           room.gameId = g.id;
           room.scores = {};
           for (const p of room.players) room.scores[p.id] = 0;

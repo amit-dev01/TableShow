@@ -409,11 +409,19 @@ function CluePhone({ g, players, act, remain, youId }) {
   if (g.phase === 'turnResult') {
     const r = g.lastResult || {};
     const mineWon = r.correct && g.team === g.myTeam;
+    const activeTeamName = g.team === 'red' ? 'Red' : 'Blue';
+    const headline = r.correct
+      ? g.team === g.myTeam
+        ? 'CORRECT! +1'
+        : `${activeTeamName} +1`
+      : r.reason === 'skipped'
+        ? 'SKIPPED'
+        : 'MISSED';
     return (
       <div className="phone-body center">
         {badge}
         <div className={'role-card ' + (mineWon ? 'crew' : 'imp')}>
-          <div className="big-word">{r.correct ? 'CORRECT! +1' : 'MISSED'}</div>
+          <div className="big-word">{headline}</div>
           <p>{r.word}</p>
         </div>
         <div className="card center-text">
@@ -445,9 +453,11 @@ function CluePhone({ g, players, act, remain, youId }) {
 
 function EscapePhone({ g, act, remain }) {
   const [ans, setAns] = useState('');
+  const [solving, setSolving] = useState(false);
 
   useEffect(() => {
     setAns('');
+    setSolving(false);
   }, [g.activeIndex, g.phase]);
 
   if (g.phase === 'briefing') {
@@ -476,8 +486,10 @@ function EscapePhone({ g, act, remain }) {
     const low = remain != null && remain < 60000;
     const submit = () => {
       const a = ans.trim();
-      if (!a) return;
+      if (!a || solving) return;
+      setSolving(true);
       act('solve', { answer: a }).then((r) => {
+        setSolving(false);
         if (r.ok && r.message === 'Unlocked!') setAns('');
       });
     };
@@ -536,7 +548,7 @@ function EscapePhone({ g, act, remain }) {
               autoComplete="off"
               onKeyDown={(e) => e.key === 'Enter' && submit()}
             />
-            <button className="btn primary big" disabled={!ans.trim()} onClick={submit}>
+            <button className="btn primary big" disabled={!ans.trim() || solving} onClick={submit}>
               Unlock 🔓
             </button>
           </div>
@@ -578,6 +590,7 @@ export default function PlayApp({ code }) {
   const [flashMsg, setFlashMsg] = useState(null);
   const [connStatus, setConnStatus] = useState('connected');
   const [waiting, setWaiting] = useState(false);
+  const [joining, setJoining] = useState(false);
   const [now, setNow] = useState(Date.now());
   const socketRef = useRef(null);
   const flashTimer = useRef(null);
@@ -595,22 +608,40 @@ export default function PlayApp({ code }) {
     flashTimer.current = setTimeout(() => setFlashMsg(null), 3200);
   };
 
+  const setStoredToken = (val) => {
+    try {
+      if (val) localStorage.setItem('ts_token_' + code, val);
+      else localStorage.removeItem('ts_token_' + code);
+    } catch {}
+  };
+
+  const getStoredToken = () => {
+    try {
+      return localStorage.getItem('ts_token_' + code);
+    } catch {
+      return null;
+    }
+  };
+
   const tryJoin = (payload) => {
     const s = socketRef.current;
     if (!s) return;
+    setJoining(true);
     s.emit('player:join', { code, ...payload }, (res) => {
+      setJoining(false);
       if (res && res.ok) {
         if (typeof res.token === 'string' && res.token) {
-          localStorage.setItem('ts_token_' + code, res.token);
+          setStoredToken(res.token);
         }
         setNeedJoin(false);
+        if (res.waiting) setState(null);
         setWaiting(!!res.waiting);
         setErr(null);
         setFatal(null);
       } else {
         const msg = (res && res.error) || 'Could not join.';
         if (payload.token) {
-          localStorage.removeItem('ts_token_' + code);
+          setStoredToken(null);
           if (/does not exist|gone/i.test(msg)) setFatal(msg);
           else {
             setNeedJoin(true);
@@ -630,12 +661,19 @@ export default function PlayApp({ code }) {
     socketRef.current = s;
     s.on('connect', () => {
       setConnStatus('connected');
-      const token = localStorage.getItem('ts_token_' + code);
+      setJoining(false);
+      const token = getStoredToken();
       if (token && token !== 'undefined' && token !== 'null') tryJoin({ token });
-      else if (token) localStorage.removeItem('ts_token_' + code);
+      else if (token) setStoredToken(null);
     });
-    s.on('disconnect', () => setConnStatus('reconnecting'));
-    s.on('connect_error', () => setConnStatus('reconnecting'));
+    s.on('disconnect', () => {
+      setConnStatus('reconnecting');
+      setJoining(false);
+    });
+    s.on('connect_error', () => {
+      setConnStatus('reconnecting');
+      setJoining(false);
+    });
     s.on('player:state', (st) => {
       setState(st);
       setWaiting(false);
@@ -684,7 +722,7 @@ export default function PlayApp({ code }) {
     );
   }
 
-  if (waiting && !state) {
+  if (waiting) {
     return (
       <div className="play">
         {connStatus !== 'connected' && (
@@ -709,7 +747,7 @@ export default function PlayApp({ code }) {
   if (needJoin || !state) {
     const clean = name.trim();
     const submit = () => {
-      if (clean) tryJoin({ name: clean, avatar });
+      if (clean && !joining) tryJoin({ name: clean, avatar });
     };
     return (
       <div className="play">
@@ -752,8 +790,8 @@ export default function PlayApp({ code }) {
             ))}
           </div>
           {err && <div className="err">{err}</div>}
-          <button className="btn primary big" disabled={!clean} onClick={submit}>
-            Join room {code}
+          <button className="btn primary big" disabled={!clean || joining} onClick={submit}>
+            {joining ? 'Joining…' : `Join room ${code}`}
           </button>
         </div>
       </div>

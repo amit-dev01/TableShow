@@ -1,4 +1,5 @@
 const TOTAL_MS = 10 * 60 * 1000;
+const DISCONNECT_GRACE_MS = 15000;
 
 const PUZZLES = [
   {
@@ -37,10 +38,77 @@ const PUZZLES = [
 
 const connectedPlayers = (room) => room.players.filter((p) => p.connected);
 
-function ownerOf(room, pieceIdx) {
+function assignOwners(room, st) {
+  const puzzle = PUZZLES[st.activeIndex];
+  if (!puzzle) {
+    st.owners = [];
+    return;
+  }
   const cp = connectedPlayers(room);
-  if (!cp.length) return null;
-  return cp[pieceIdx % cp.length].id;
+  const src = cp.length ? cp : (room && room.players) || [];
+  st.owners = puzzle.pieces.map((_, i) => (src.length ? src[i % src.length].id : null));
+  st.disconnectSince = {};
+}
+
+function ownerOf(room, pieceIdx) {
+  const st = room.state;
+  const puzzle = PUZZLES[st.activeIndex];
+  if (!puzzle) return null;
+  if (!Array.isArray(st.owners) || st.owners.length !== puzzle.pieces.length) {
+    assignOwners(room, st);
+  }
+  return st.owners[pieceIdx] || null;
+}
+
+function syncDisconnectGrace(room, now = Date.now()) {
+  const st = room.state;
+  const puzzle = PUZZLES[st.activeIndex];
+  if (!puzzle) return false;
+  if (!Array.isArray(st.owners) || st.owners.length !== puzzle.pieces.length) {
+    assignOwners(room, st);
+    return true;
+  }
+
+  const cp = connectedPlayers(room);
+  if (!cp.length) return false;
+  const connSet = new Set(cp.map((p) => p.id));
+  if (!st.disconnectSince) st.disconnectSince = {};
+  for (const id of connSet) delete st.disconnectSince[id];
+
+  let changed = false;
+  const counts = Object.fromEntries(cp.map((p) => [p.id, 0]));
+  for (const pid of st.owners) {
+    if (pid && counts[pid] !== undefined) counts[pid]++;
+  }
+  const pickLeastLoaded = () => {
+    let best = cp[0].id;
+    for (const p of cp) {
+      if (counts[p.id] < counts[best]) best = p.id;
+    }
+    counts[best]++;
+    return best;
+  };
+
+  for (let i = 0; i < st.owners.length; i++) {
+    const pid = st.owners[i];
+    if (pid && connSet.has(pid)) continue;
+    if (!pid) {
+      st.owners[i] = pickLeastLoaded();
+      if (st.picks[i]) delete st.picks[i];
+      changed = true;
+      continue;
+    }
+    if (!st.disconnectSince[pid]) {
+      st.disconnectSince[pid] = now;
+      continue;
+    }
+    if (now - st.disconnectSince[pid] >= DISCONNECT_GRACE_MS) {
+      st.owners[i] = pickLeastLoaded();
+      if (st.picks[i] && st.picks[i].pid === pid) delete st.picks[i];
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function answers() {
@@ -57,6 +125,10 @@ function unlock(room) {
     st.phase = 'won';
     st.solvedAt = Date.now();
     st.endsAt = null;
+    st.owners = [];
+    st.disconnectSince = {};
+  } else {
+    assignOwners(room, st);
   }
 }
 
@@ -73,8 +145,8 @@ const game = {
   minPlayers: 3,
   maxPlayers: 4,
 
-  create() {
-    return {
+  create(room) {
+    const st = {
       phase: 'briefing',
       endsAt: null,
       totalMs: TOTAL_MS,
@@ -82,9 +154,13 @@ const game = {
       solved: PUZZLES.map(() => false),
       wrongAttempts: 0,
       picks: {},
+      owners: [],
+      disconnectSince: {},
       startedAt: null,
       solvedAt: null,
     };
+    assignOwners(room, st);
+    return st;
   },
 
   onScreenAction(room, action) {
@@ -95,6 +171,7 @@ const game = {
       st.phase = 'playing';
       st.startedAt = Date.now();
       st.endsAt = st.startedAt + TOTAL_MS;
+      assignOwners(room, st);
       return { ok: true };
     }
     return { ok: false, error: 'Unknown action.' };
@@ -114,6 +191,12 @@ const game = {
       if (puzzle.input === 'number') ans = ans.replace(/\s+/g, '');
       if (!ans) return { ok: false, error: 'Type your answer first.' };
       if (ans.length > 12) return { ok: false, error: 'That answer is too long.' };
+      if (puzzle.input === 'number' && !/^\d+$/.test(ans)) {
+        return { ok: false, error: 'Type numbers only.' };
+      }
+      if (puzzle.input === 'word' && !/^[A-Z]+$/.test(ans)) {
+        return { ok: false, error: 'Type letters only.' };
+      }
       if (ans === puzzle.answer) {
         unlock(room);
         return { ok: true, message: 'Unlocked!' };
@@ -177,18 +260,7 @@ const game = {
       return true;
     }
 
-    let changed = false;
-    const puzzle = PUZZLES[st.activeIndex];
-    if (puzzle && puzzle.input === 'order') {
-      for (const key of Object.keys(st.picks)) {
-        const p = st.picks[key];
-        if (!p || ownerOf(room, Number(key)) !== p.pid) {
-          delete st.picks[key];
-          changed = true;
-        }
-      }
-    }
-    return changed;
+    return syncDisconnectGrace(room, now);
   },
 
   screenView(room) {

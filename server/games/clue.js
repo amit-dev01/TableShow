@@ -1,4 +1,5 @@
 import WORDS from '../words.js';
+import { textContainsSecretWord } from '../wordGenerator.js';
 
 const GUESS_MS = 45000;
 const TOTAL_TURNS = 6;
@@ -52,12 +53,14 @@ function startTurn(room, st) {
   st.endsAt = null;
   st.lastResult = null;
   st.graceUntil = null;
-  let word;
-  do {
-    word = rand(WORDS).word;
-  } while (word === st.lastWord);
+  const used = new Set(st.usedWords || []);
+  const pool = WORDS.filter((w) => !used.has(w.word) && w.word !== st.lastWord);
+  const src = pool.length ? pool : WORDS.filter((w) => w.word !== st.lastWord);
+  const word = rand(src.length ? src : WORDS).word;
   st.word = word;
   st.lastWord = word;
+  if (!Array.isArray(st.usedWords)) st.usedWords = [];
+  st.usedWords.push(word);
   const members = teamMembers(room, st.team);
   const start = st.givers[st.team] % members.length;
   let giver = members[start];
@@ -122,6 +125,7 @@ const game = {
       lastResult: null,
       winner: null,
       lastWord: null,
+      usedWords: [],
     };
     startTurn(room, st);
     return st;
@@ -137,7 +141,7 @@ const game = {
       const text = String((data && data.clue) || '').trim();
       if (!/^[A-Za-z]+$/.test(text)) return { ok: false, error: 'Use one word only. Letters only.' };
       if (text.length > 20) return { ok: false, error: 'Keep the clue short.' };
-      if (text.toUpperCase() === st.word.toUpperCase()) {
+      if (textContainsSecretWord(text, st.word)) {
         return { ok: false, error: 'You cannot use the secret word itself.' };
       }
       st.clue = text;
@@ -178,6 +182,12 @@ const game = {
       }
       st.team = st.team === 'red' ? 'blue' : 'red';
       startTurn(room, st);
+      return { ok: true };
+    }
+
+    if (action === 'skipTurn') {
+      if (st.phase !== 'clue' && st.phase !== 'guess') return { ok: false, error: 'Not now.' };
+      finishTurn(room, false, { reason: 'skipped' });
       return { ok: true };
     }
 

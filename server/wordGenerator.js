@@ -46,6 +46,37 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const STOP_WORDS = new Set(['a', 'an', 'the', 'of', 'in', 'on', 'to', 'and', 'or', 'at', 'by', 'for']);
+
+/** Return true if player-entered text reveals the secret word, a component word, or an obvious inflection. */
+export function textContainsSecretWord(text, word) {
+  const tl = lower(text);
+  const wl = lower(word);
+  if (!wl || !tl) return false;
+  if (wl.length >= 3 && tl.includes(wl)) return true;
+  if (wl.length < 3 && new RegExp(`\\b${escapeRegExp(wl)}\\b`, 'i').test(tl)) return true;
+
+  const rawWTokens = wl.split(/[^a-z0-9]+/).filter(Boolean);
+  const wTokens = rawWTokens.length > 1 ? rawWTokens.filter((t) => !STOP_WORDS.has(t)) : rawWTokens;
+  const hTokens = tl.split(/[^a-z0-9]+/).filter(Boolean);
+
+  for (const wt of wTokens) {
+    for (const ht of hTokens) {
+      if (ht === wt) return true;
+      if (
+        Math.min(ht.length, wt.length) >= 3 &&
+        (ht === wt + 's' || wt === ht + 's' || ht === wt + 'es' || wt === ht + 'es')
+      ) {
+        return true;
+      }
+      if (wt.length >= 4 && ht.length >= 4 && Math.abs(ht.length - wt.length) <= 3) {
+        if (ht.startsWith(wt) || wt.startsWith(ht)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function hasStemLeak(word, hint) {
   const wl = lower(word);
   const hl = lower(hint);

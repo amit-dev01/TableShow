@@ -281,7 +281,7 @@ function GameHud({ state, remaining }) {
     } else if (g.phase === 'turnResult') {
       const r = g.lastResult || {};
       tag = `${teamName} · TURN ${g.turn} OF ${g.totalTurns}`;
-      title = r.correct ? 'Correct!' : 'Missed!';
+      title = r.correct ? 'Correct!' : r.reason === 'skipped' ? 'Skipped!' : 'Missed!';
       tone = r.correct ? 'good' : 'bad';
       info = `The word: ${r.word} · Clue “${r.clue || '—'}” → ${r.guess || 'no guess'} · ${scores}`;
     } else {
@@ -436,6 +436,7 @@ function ImpostorLeft({ game: g, players, remaining }) {
     const reason =
       {
         tie: 'The vote was tied, so the impostor slips away.',
+        'no-votes': 'No votes were cast — the impostor slips away.',
         'wrong-vote': `${nameOf(r.outId)} was innocent. The impostor walks free.`,
         caught: 'The impostor was caught — but guessed the word wrong.',
         steal: 'The impostor was caught — then guessed the word and stole the win!',
@@ -559,11 +560,18 @@ function ClueLeft({ game: g, players, remaining }) {
 
   if (g.phase === 'turnResult') {
     const r = g.lastResult || {};
-    const why = r.reason === 'time' ? 'Time ran out!' : r.reason === 'missed' ? 'The clue giver left the table.' : '';
+    const why =
+      r.reason === 'time'
+        ? 'Time ran out!'
+        : r.reason === 'missed'
+          ? 'The clue giver left the table.'
+          : r.reason === 'skipped'
+            ? 'Turn skipped.'
+            : '';
     return (
       <div className="panel left">
         {head}
-        <h2 className={r.correct ? 'good' : 'bad'}>{r.correct ? 'Correct! 🎉' : 'Missed! 😬'}</h2>
+        <h2 className={r.correct ? 'good' : 'bad'}>{r.correct ? 'Correct! 🎉' : r.reason === 'skipped' ? 'Skipped' : 'Missed! 😬'}</h2>
         {why && <p className="lead">{why}</p>}
         <div className="reveal-row">
           <div className="reveal-card">
@@ -729,8 +737,26 @@ function BottomBar({ state, players, gameAction, startGame, backToLobby }) {
   }
 
   if (gid === 'clue') {
-    if (g.phase === 'clue') return <div className="status-pill">Waiting for {nameOf(g.giverId)}’s clue…</div>;
-    if (g.phase === 'guess') return <div className="status-pill">Team {g.team === 'red' ? 'Red' : 'Blue'} is picking on their phones…</div>;
+    if (g.phase === 'clue') {
+      return (
+        <>
+          <div className="status-pill">Waiting for {nameOf(g.giverId)}’s clue…</div>
+          <button className="btn" onClick={() => gameAction('skipTurn')}>
+            Skip turn
+          </button>
+        </>
+      );
+    }
+    if (g.phase === 'guess') {
+      return (
+        <>
+          <div className="status-pill">Team {g.team === 'red' ? 'Red' : 'Blue'} is picking on their phones…</div>
+          <button className="btn" onClick={() => gameAction('skipTurn')}>
+            Skip turn
+          </button>
+        </>
+      );
+    }
     if (g.phase === 'turnResult') {
       return (
         <button className="btn primary big" onClick={() => gameAction('nextTurn')}>

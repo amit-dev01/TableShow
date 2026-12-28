@@ -1,5 +1,5 @@
 import WORDS from '../words.js';
-import { createDeck, drawCard, escapeRegExp, prefetch } from '../wordGenerator.js';
+import { createDeck, drawCard, prefetch, textContainsSecretWord } from '../wordGenerator.js';
 
 const DISCUSS_MS = 90000;
 const GUESS_MS = 45000;
@@ -56,19 +56,6 @@ function makeOptions(st) {
     }
   }
   return shuffle(opts);
-}
-
-function hintContainsSecret(text, word) {
-  const tl = cleanText(text).toLowerCase();
-  const wl = cleanText(word).toLowerCase();
-  if (!wl) return false;
-  if (wl.length >= 3 && tl.includes(wl)) return true;
-  if (wl.length < 3 && new RegExp(`\\b${escapeRegExp(wl)}\\b`, 'i').test(tl)) return true;
-  const tokens = wl.split(/[^a-z0-9]+/).filter((t) => t.length >= 4);
-  for (const t of tokens) {
-    if (new RegExp(`\\b${escapeRegExp(t)}\\b`, 'i').test(tl)) return true;
-  }
-  return false;
 }
 
 function makeRound(room, round, lastWord, prevImpostorId = null) {
@@ -284,7 +271,7 @@ const game = {
       const text = cleanText(data && data.text);
       if (!text || !/[A-Za-z0-9]/.test(text)) return { ok: false, error: 'Type a real hint first.' };
       if (text.length > 40) return { ok: false, error: 'Keep the hint under 40 characters.' };
-      if (hintContainsSecret(text, st.word)) {
+      if (textContainsSecretWord(text, st.word)) {
         return { ok: false, error: 'You cannot say the secret word in your hint.' };
       }
       st.hints.push({ pid, text });
@@ -381,6 +368,12 @@ const game = {
       if (st.phase !== 'reveal' || !st.result) return { ok: false, error: 'Not now.' };
       if (connectedIds(room).length < game.minPlayers) {
         return { ok: false, error: `Impostor needs at least ${game.minPlayers} connected players for the next round.` };
+      }
+      // Move offline players to bench so Round 2+ does not wait on them during voting.
+      const disconnected = room.players.filter((p) => !p.connected);
+      if (disconnected.length) {
+        room.bench = [...(room.bench || []), ...disconnected];
+        room.players = room.players.filter((p) => p.connected);
       }
       room.state = makeRound(room, st.round + 1, st.lastWord, st.impostorId);
       return { ok: true };
