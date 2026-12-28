@@ -170,9 +170,14 @@ function ImpostorPhone({ g, players, act, remain, youId }) {
             <p className="muted">Tap a player. Your vote is final.</p>
             <div className="vote-grid">
               {targets.map((p) => (
-                <button className="vote-btn" key={p.id} onClick={() => act('vote', { target: p.id })}>
+                <button
+                  className={'vote-btn' + (p.connected ? '' : ' off')}
+                  key={p.id}
+                  onClick={() => act('vote', { target: p.id })}
+                >
                   <AvatarDot avatar={p.avatar} size={44} />
                   <span>{p.name}</span>
+                  {!p.connected && <small className="vote-off">offline</small>}
                 </button>
               ))}
             </div>
@@ -547,7 +552,9 @@ export default function PlayApp({ code }) {
     if (!s) return;
     s.emit('player:join', { code, ...payload }, (res) => {
       if (res && res.ok) {
-        localStorage.setItem('ts_token_' + code, res.token);
+        if (typeof res.token === 'string' && res.token) {
+          localStorage.setItem('ts_token_' + code, res.token);
+        }
         setNeedJoin(false);
         setWaiting(!!res.waiting);
         setErr(null);
@@ -576,7 +583,8 @@ export default function PlayApp({ code }) {
     s.on('connect', () => {
       setConnStatus('connected');
       const token = localStorage.getItem('ts_token_' + code);
-      if (token) tryJoin({ token });
+      if (token && token !== 'undefined' && token !== 'null') tryJoin({ token });
+      else if (token) localStorage.removeItem('ts_token_' + code);
     });
     s.on('disconnect', () => setConnStatus('reconnecting'));
     s.on('connect_error', () => setConnStatus('reconnecting'));

@@ -6,19 +6,19 @@ const GAMES = [
   {
     name: 'Impostor',
     tone: 'coral',
-    players: '3–10 players',
+    players: '3–12 players',
     text: 'One player has no word. Talk it out, blend in, and catch the trickster.',
   },
   {
     name: 'One-Word Clue',
     tone: 'yellow',
-    players: '4 players · 2 teams',
+    players: '4–8 players · 2 teams',
     text: 'Give one clue word. Your team gets one guess. Keep it clever and quick.',
   },
   {
     name: 'Escape Table',
     tone: 'purple',
-    players: '2–4 players · 10 min',
+    players: '3–4 players · 10 min',
     text: 'Work as a team. Solve three locks together before the time runs out.',
   },
 ];

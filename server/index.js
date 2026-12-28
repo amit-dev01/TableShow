@@ -231,7 +231,7 @@ io.on('connection', (socket) => {
       socket.data.code = code;
       socket.data.playerId = benched.id;
       touch(room);
-      return reply({ ok: true, waiting: true });
+      return reply({ ok: true, waiting: true, token: benched.token, playerId: benched.id, code: room.code });
     }
 
     // New player.
@@ -247,12 +247,13 @@ io.on('connection', (socket) => {
     }
     let avatar = Number.isInteger(payload && payload.avatar) ? payload.avatar : -1;
     if (avatar < 0 || avatar >= AVATAR_COUNT || room.players.some((p) => p.avatar === avatar)) {
+      const counts = Array(AVATAR_COUNT).fill(0);
+      for (const p of room.players) {
+        if (p.avatar >= 0 && p.avatar < AVATAR_COUNT) counts[p.avatar]++;
+      }
       avatar = 0;
-      for (let i = 0; i < AVATAR_COUNT; i++) {
-        if (!room.players.some((p) => p.avatar === i)) {
-          avatar = i;
-          break;
-        }
+      for (let i = 1; i < AVATAR_COUNT; i++) {
+        if (counts[i] < counts[avatar]) avatar = i;
       }
     }
     player = {
@@ -294,7 +295,6 @@ io.on('connection', (socket) => {
           }
           room.players = merged;
           room.bench = [];
-          room.watchers = [];
           const disconnected = room.players.filter((p) => !p.connected);
           room.bench = disconnected;
           room.players = room.players.filter((p) => p.connected);
@@ -320,7 +320,6 @@ io.on('connection', (socket) => {
           }
           room.players = merged;
           room.bench = [];
-          room.watchers = [];
           room.gameId = null;
           room.state = null;
           room.scores = {};
@@ -341,6 +340,9 @@ io.on('connection', (socket) => {
       }
 
       if (socket.data.role === 'player') {
+        if (!room.players.some((p) => p.id === socket.data.playerId)) {
+          return reply({ ok: false, error: 'You are waiting for the next lobby.' });
+        }
         const g = games.byId[room.gameId];
         if (!g) return reply({ ok: false, error: 'No game is running.' });
         const res = g.onPlayerAction(room, socket.data.playerId, data.action, data);

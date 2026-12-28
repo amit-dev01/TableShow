@@ -131,6 +131,35 @@ function Scoreboard({ players }) {
   );
 }
 
+function ClueScoreboard({ game: g, players }) {
+  const red = (g.redIds || []).map((id) => players.find((p) => p.id === id)).filter(Boolean);
+  const blue = (g.blueIds || []).map((id) => players.find((p) => p.id === id)).filter(Boolean);
+  const teamBlock = (key, label, members, score) => (
+    <div className={'clue-team ' + key}>
+      <div className={'sc ' + key}>
+        <span>{label}</span>
+        <b>{score || 0}</b>
+      </div>
+      {members.map((p) => (
+        <div className={'p-row' + (p.connected ? '' : ' off')} key={p.id}>
+          <AvatarDot avatar={p.avatar} size={30} />
+          <span className="p-name">{p.name}</span>
+          <span className={'dot' + (p.connected ? ' on' : '')} />
+        </div>
+      ))}
+    </div>
+  );
+  return (
+    <div className="panel right">
+      <div className="p-title">TEAMS &amp; SCORES</div>
+      <div className="clue-teams">
+        {teamBlock('red', 'Team Red', red, g.scores && g.scores.red)}
+        {teamBlock('blue', 'Team Blue', blue, g.scores && g.scores.blue)}
+      </div>
+    </div>
+  );
+}
+
 function GameHud({ state, remaining }) {
   const g = state.game;
   if (!g) return null;
@@ -694,6 +723,9 @@ export default function ScreenApp({ code: initialCode }) {
   const [connStatus, setConnStatus] = useState('connected');
   const audioRef = useRef(null);
   const toastTimer = useRef(null);
+  const scareTimer = useRef(null);
+
+  useEffect(() => () => clearTimeout(scareTimer.current), []);
 
   useEffect(() => {
     try {
@@ -805,14 +837,17 @@ export default function ScreenApp({ code: initialCode }) {
       prevVotes.current = {};
       setVoteEvents([]);
     }
-    let vo = null;
-    if (state.gameId === 'impostor' && g) vo = g.phase === 'vote' ? g.votes : g.reveal ? g.reveal.votes : null;
-    if (vo) {
+    let voterIds = null;
+    if (state.gameId === 'impostor' && g) {
+      if (Array.isArray(g.votedIds)) voterIds = g.votedIds;
+      else if (g.reveal && g.reveal.votes) voterIds = Object.keys(g.reveal.votes);
+    }
+    if (voterIds) {
       const added = [];
-      for (const [voter, target] of Object.entries(vo)) {
-        if (target && prevVotes.current[voter] !== target) {
-          prevVotes.current[voter] = target;
-          added.push({ voter, target });
+      for (const voter of voterIds) {
+        if (voter && !prevVotes.current[voter]) {
+          prevVotes.current[voter] = true;
+          added.push({ voter });
         }
       }
       if (added.length) {
@@ -833,6 +868,10 @@ export default function ScreenApp({ code: initialCode }) {
   const scareKey = state && state.game ? state.gameId + ':' + state.game.round + ':' + state.game.phase + ':' + (state.game.reveal ? 'r' : 'n') : '';
   useEffect(() => {
     if (!state) return;
+    if (mood !== 'impostor') {
+      clearTimeout(scareTimer.current);
+      scareTimer.current = null;
+    }
     let fire = false;
     if (mood === 'impostor' && prevMood.current !== 'impostor') fire = true;
     else if (mood === 'impostor' && state.game && state.game.phase === 'reveal' && !state.game.reveal && prevScareKey.current !== scareKey) fire = true;
@@ -840,7 +879,11 @@ export default function ScreenApp({ code: initialCode }) {
     prevScareKey.current = scareKey;
     if (!fire) return;
     // small delay so the scary room can paint first
-    setTimeout(() => setScareAt(performance.now()), 900);
+    clearTimeout(scareTimer.current);
+    scareTimer.current = setTimeout(() => {
+      scareTimer.current = null;
+      setScareAt(performance.now());
+    }, 900);
   }, [state, mood, scareKey]);
 
   const send = useCallback((type, extra = {}) => {
@@ -940,7 +983,8 @@ export default function ScreenApp({ code: initialCode }) {
         {!g && <LobbyLeft state={state} selected={selected} setSelected={setSelected} onStart={startGame} />}
         {!g && <PlayerList players={players} />}
         {g && <GameHud state={state} remaining={remaining} />}
-        {g && state.gameId !== 'escape' && <Scoreboard players={players} />}
+        {g && state.gameId === 'impostor' && <Scoreboard players={players} />}
+        {g && state.gameId === 'clue' && <ClueScoreboard game={g} players={players} />}
         {g && state.gameId === 'escape' && <PlayerList players={players} title="ESCAPE CREW" max={4} />}
         <div className={'bottom' + (g ? ' noleft' : '')}>
           <BottomBar state={state} players={players} gameAction={gameAction} startGame={startGame} backToLobby={backToLobby} />

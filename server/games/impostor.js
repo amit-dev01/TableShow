@@ -22,9 +22,14 @@ const isConnected = (room, id) => {
 
 function makeOptions(word) {
   const opts = [word];
+  const used = new Set([word.toLowerCase()]);
   while (opts.length < 6) {
     const w = rand(WORDS).word;
-    if (!opts.includes(w)) opts.push(w);
+    const key = w.toLowerCase();
+    if (!used.has(key)) {
+      used.add(key);
+      opts.push(w);
+    }
   }
   return shuffle(opts);
 }
@@ -272,8 +277,9 @@ const game = {
       hints: st.hints,
       order: st.order,
       hintIdx: st.hintIdx,
-      seenCount: st.seen.length,
+      seenCount: conn.filter((id) => st.seen.includes(id)).length,
       votedIn: conn.filter((id) => st.votes[id]).length,
+      votedIds: st.phase === 'vote' || st.phase === 'guess' ? conn.filter((id) => st.votes[id]) : null,
       totalPlayers: conn.length,
       tally: st.tally,
       impostorId: st.phase === 'guess' ? st.impostorId : null,
@@ -298,6 +304,7 @@ const game = {
   playerView(room, pid) {
     const st = room.state;
     const conn = connectedIds(room);
+    const showRole = st.phase !== 'reveal' || !!st.result || st.seen.includes(pid);
     const v = {
       phase: st.phase,
       round: st.round,
@@ -305,10 +312,12 @@ const game = {
       hints: st.hints,
       order: st.order,
       hintIdx: st.hintIdx,
-      role: pid === st.impostorId ? 'impostor' : 'crew',
-      word: pid === st.impostorId ? null : st.word,
-      hint: pid === st.impostorId ? st.hint : null,
     };
+    if (showRole) {
+      v.role = pid === st.impostorId ? 'impostor' : 'crew';
+      v.word = pid === st.impostorId ? null : st.word;
+      v.hint = pid === st.impostorId ? st.hint : null;
+    }
     if (st.phase === 'reveal' && !st.result) {
       v.seen = st.seen.includes(pid);
     }

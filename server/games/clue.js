@@ -27,14 +27,19 @@ function teamMembers(room, team) {
 
 function teamOf(room, pid) {
   const i = room.players.findIndex((p) => p.id === pid);
-  return i % 2 === 0 ? 'red' : 'blue';
+  return i < 0 ? null : i % 2 === 0 ? 'red' : 'blue';
 }
 
 function makeOptions(word) {
   const opts = [word];
+  const used = new Set([word.toLowerCase()]);
   while (opts.length < 4) {
     const w = rand(WORDS).word;
-    if (!opts.includes(w)) opts.push(w);
+    const key = w.toLowerCase();
+    if (!used.has(key)) {
+      used.add(key);
+      opts.push(w);
+    }
   }
   return shuffle(opts);
 }
