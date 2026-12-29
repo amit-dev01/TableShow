@@ -14,6 +14,7 @@ export const gameTheme = {
   impostor: '#ff4d8d',
   clue: '#38bdf8',
   escape: '#2dd4bf',
+  drift: '#f59e0b',
 };
 
 export function fmtTime(ms) {

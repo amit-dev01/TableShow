@@ -27,6 +27,8 @@ if (fs.existsSync(ENV_PATH)) {
   }
 }
 const DIST = path.join(__dirname, '..', 'dist');
+const CYBERCITY_DIST = path.join(__dirname, '..', 'cybercity', 'dist');
+const CYBERCITY_ASSETS = path.join(__dirname, '..', 'cybercity', 'assets');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1');
 const MAX_PLAYERS = 12;
@@ -177,6 +179,14 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 app.use(express.static(DIST));
+// Serve NEON KAIDO (Desktop/cybercity) verbatim without modifying any game files or assets.
+if (fs.existsSync(CYBERCITY_DIST)) {
+  app.use('/neon-kaido', express.static(CYBERCITY_DIST));
+}
+if (fs.existsSync(CYBERCITY_ASSETS)) {
+  app.use('/models', express.static(path.join(CYBERCITY_ASSETS, 'models')));
+  app.use('/textures', express.static(path.join(CYBERCITY_ASSETS, 'textures')));
+}
 app.get('/healthz', (req, res) => res.json({ ok: true, rooms: rooms.size }));
 app.use((req, res, next) => {
   if (req.method !== 'GET') return next();
@@ -379,6 +389,16 @@ io.on('connection', (socket) => {
           return reply({ ok: true });
         }
 
+        if (data.type === 'startDriftSolo') {
+          const g = games.byId.drift;
+          if (!g) return reply({ ok: false, error: 'Drift game unavailable.' });
+          room.gameId = 'drift';
+          room.scores = {};
+          room.state = g.create(room, { soloMode: true, cityId: data.cityId || 'kolkata' });
+          pushRoom(room);
+          return reply({ ok: true });
+        }
+
         if (data.type === 'game') {
           const g = games.byId[room.gameId];
           if (!g) return reply({ ok: false, error: 'No game is running.' });
@@ -405,6 +425,21 @@ io.on('connection', (socket) => {
     } catch (e) {
       console.error('action error', e);
       return reply({ ok: false, error: 'Something went wrong. Try again.' });
+    }
+  });
+
+  // High-frequency volatile inputs for Nightline Drift (never blocks or broadcasts full room state).
+  socket.on('drift:input', (payload) => {
+    const room = getRoom(socket.data.code);
+    if (!room || room.gameId !== 'drift' || !room.state) return;
+    const g = games.byId.drift;
+    if (!g) return;
+    if (socket.data.role === 'player' && room.players.some((p) => p.id === socket.data.playerId)) {
+      g.setInput(room, socket.data.playerId, payload);
+      touch(room);
+    } else if (socket.data.role === 'screen' && room.state.soloMode) {
+      g.setInput(room, 'host', payload);
+      touch(room);
     }
   });
 
@@ -436,6 +471,34 @@ io.on('connection', (socket) => {
     }
   });
 });
+
+// ---------- high-rate drift physics loop (runs only for active drift rooms) ----------
+setInterval(() => {
+  const g = games.byId.drift;
+  if (!g) return;
+  const now = Date.now();
+  for (const room of rooms.values()) {
+    if (room.gameId !== 'drift' || !room.state) continue;
+    try {
+      const { emitSnapshot, pushState } = g.stepSimulation(room, now);
+      if (emitSnapshot) {
+        const snap = g.snapshot(room);
+        if (room.screenId) {
+          const screen = io.sockets.sockets.get(room.screenId);
+          if (screen) screen.volatile.emit('drift:snapshot', snap);
+        }
+        for (const p of room.players) {
+          if (!p.socketId) continue;
+          const s = io.sockets.sockets.get(p.socketId);
+          if (s) s.volatile.emit('drift:snapshot', snap);
+        }
+      }
+      if (pushState) pushRoom(room);
+    } catch (e) {
+      console.error('drift tick error', e);
+    }
+  }
+}, 1000 / 60);
 
 // ---------- game tick ----------
 setInterval(() => {

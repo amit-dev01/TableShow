@@ -3137,7 +3137,7 @@ h3,
 }
 .v4-game-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 22px;
 }
 .v4-game {
@@ -3517,4 +3517,544 @@ h3,
 .timer.small {
   font-size: 28px;
   margin: 4px 0;
+}
+
+/* ============ Nightline Drift HUD & phone controller (Prompt 45) ============ */
+.drift-root {
+  background: #070b14;
+}
+.drift-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: #f8fafc;
+}
+.drift-split-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.75), rgba(15, 23, 42, 0.9), rgba(56, 189, 248, 0.75));
+  pointer-events: none;
+}
+.drift-corner {
+  position: absolute;
+  padding: 16px 24px;
+  pointer-events: auto;
+}
+.drift-corner.top-left {
+  top: 16px;
+  left: 16px;
+  background: linear-gradient(135deg, rgba(7, 11, 20, 0.78), rgba(7, 11, 20, 0));
+  border-radius: 12px;
+  min-width: 220px;
+}
+.drift-corner.top-right {
+  top: 16px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.drift-corner.bottom-left {
+  bottom: 24px;
+  left: 24px;
+}
+.drift-corner.bottom-right {
+  bottom: 24px;
+  right: 24px;
+}
+.drift-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.6px;
+  color: #f59e0b;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+}
+.drift-board {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.drift-row {
+  display: grid;
+  grid-template-columns: 18px 8px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: rgba(241, 245, 249, 0.86);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+}
+.drift-row.human {
+  color: #ffffff;
+  font-weight: 700;
+}
+.drift-pos {
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+}
+.drift-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.drift-rname {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
+}
+.drift-rval {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+  font-size: 12px;
+}
+.drift-top-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.drift-city-tabs {
+  display: flex;
+  background: rgba(7, 11, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 2px;
+}
+.drift-tab {
+  border: 0;
+  background: rgba(7, 11, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 12px;
+  border-radius: 8px;
+  min-height: 32px;
+  cursor: pointer;
+}
+.drift-city-tabs .drift-tab {
+  background: transparent;
+  border: 0;
+}
+.drift-tab.on {
+  background: #f59e0b;
+  color: #0b0f19;
+}
+.drift-gfx-panel {
+  width: 280px;
+  max-height: calc(100vh - 110px);
+  overflow-y: auto;
+  background: rgba(7, 11, 20, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  backdrop-filter: blur(12px);
+}
+.drift-gfx-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  font-size: 11px;
+  color: #cbd5e1;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.drift-gfx-metrics b {
+  color: #f59e0b;
+  font-size: 13px;
+  display: block;
+}
+.drift-gfx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+.drift-seg {
+  display: flex;
+  gap: 4px;
+}
+.drift-seg button {
+  background: rgba(255, 255, 255, 0.08);
+  border: 0;
+  color: #e2e8f0;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 4px 7px;
+  border-radius: 6px;
+  text-transform: uppercase;
+}
+.drift-seg button.on {
+  background: #f59e0b;
+  color: #0b0f19;
+}
+.drift-gfx-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.drift-toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+.drift-toggle.on {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.14);
+  color: #ffffff;
+}
+.drift-toggle b {
+  font-size: 10px;
+  letter-spacing: 0.8px;
+}
+.drift-tele {
+  min-width: 168px;
+  text-align: right;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: linear-gradient(315deg, rgba(7, 11, 20, 0.78), rgba(7, 11, 20, 0));
+}
+.drift-corner.bottom-left .drift-tele {
+  text-align: left;
+  background: linear-gradient(45deg, rgba(7, 11, 20, 0.78), rgba(7, 11, 20, 0));
+}
+.drift-speed {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.drift-corner.bottom-left .drift-speed {
+  justify-content: flex-start;
+}
+.drift-speed b {
+  font-size: 40px;
+  line-height: 1;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
+}
+.drift-speed span {
+  font-size: 11px;
+  font-weight: 800;
+  color: #94a3b8;
+  letter-spacing: 1.2px;
+}
+.drift-tele-bars {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.drift-tele-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.drift-tele-bar.thin {
+  height: 4px;
+}
+.drift-tele-bar i {
+  display: block;
+  height: 100%;
+  transition: width 80ms linear;
+}
+.drift-combo {
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: rgba(7, 11, 20, 0.72);
+  border-left: 3px solid #f59e0b;
+}
+.drift-combo span {
+  display: block;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  color: #f59e0b;
+}
+.drift-combo b {
+  font-size: 28px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+.drift-center-banner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.drift-cd-num {
+  font-size: 96px;
+  font-weight: 900;
+  color: #f8fafc;
+  text-shadow: 0 8px 36px rgba(0, 0, 0, 0.85), 0 0 24px rgba(245, 158, 11, 0.6);
+}
+.drift-cd-sub {
+  font-size: 14px;
+  font-weight: 700;
+  color: #e2e8f0;
+  background: rgba(7, 11, 20, 0.65);
+  padding: 8px 16px;
+  border-radius: 999px;
+}
+.drift-finish-clock {
+  position: absolute;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(245, 158, 11, 0.92);
+  color: #0b0f19;
+  font-weight: 900;
+  font-size: 13px;
+  padding: 8px 16px;
+  border-radius: 999px;
+}
+.drift-podium-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 8, 16, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  backdrop-filter: blur(8px);
+}
+.drift-podium-card {
+  width: min(520px, 90vw);
+  background: rgba(11, 15, 25, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.drift-podium-title {
+  font-size: 28px;
+  font-weight: 900;
+}
+.drift-podium-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.drift-podium-row {
+  display: grid;
+  grid-template-columns: 36px 12px 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 14px;
+}
+.drift-podium-row.first {
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+.drift-podium-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+/* Phone controller */
+.drift-pad {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0 4px;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.drift-pad-top {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.drift-stat {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  padding: 8px;
+  text-align: center;
+}
+.drift-stat span {
+  display: block;
+  font-size: 10px;
+  color: #94a3b8;
+  font-weight: 800;
+}
+.drift-stat b {
+  font-size: 18px;
+  font-weight: 900;
+}
+.drift-chip {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 10px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  min-height: 48px;
+}
+.drift-chip.on {
+  background: #f59e0b;
+  color: #0b0f19;
+  border-color: #f59e0b;
+}
+.drift-meters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.drift-bar-wrap span {
+  font-size: 10px;
+  font-weight: 800;
+  color: #94a3b8;
+  display: block;
+  margin-bottom: 4px;
+}
+.drift-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.drift-bar i {
+  display: block;
+  height: 100%;
+  transition: width 60ms linear;
+}
+.drift-cd-banner {
+  text-align: center;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid #f59e0b;
+  border-radius: 10px;
+  padding: 8px;
+  font-weight: 900;
+}
+.drift-wrong {
+  text-align: center;
+  background: rgba(239, 68, 68, 0.9);
+  border-radius: 10px;
+  padding: 6px;
+  font-weight: 900;
+}
+.drift-controls {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: stretch;
+  gap: 10px;
+  min-height: 220px;
+}
+.drift-steer-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.drift-mid-avatar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #cbd5e1;
+}
+.drift-act-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.drift-sub-acts {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 8px;
+}
+.drift-btn {
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 18px;
+  font-weight: 900;
+  color: #f8fafc;
+  min-height: 64px;
+  touch-action: none;
+}
+.drift-btn.active {
+  transform: scale(0.96);
+  filter: brightness(1.25);
+}
+.drift-btn.boost.ready {
+  background: linear-gradient(135deg, #0284c7, #38bdf8);
+  border-color: #7dd3fc;
+}
+.drift-btn.drift {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: rgba(245, 158, 11, 0.65);
+}
+.drift-btn.drift.active {
+  background: #f59e0b;
+  color: #0b0f19;
+}
+.drift-btn.brake {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(239, 68, 68, 0.55);
+  font-size: 14px;
+}
+.drift-mini-board {
+  width: 100%;
+  gap: 6px;
+}
+.drift-res-row {
+  display: grid;
+  grid-template-columns: 32px 10px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.drift-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.drift-speed-blur {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 56% 52% at 50% 54%, rgba(0, 0, 0, 0) 48%, rgba(16, 26, 48, 0.34) 88%, rgba(10, 14, 24, 0.58) 100%);
+  backdrop-filter: blur(0px);
+  z-index: 2;
 }

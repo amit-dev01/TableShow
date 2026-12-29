@@ -1,0 +1,220 @@
+// Layered Web Audio engine for Nightline Drift (Prompt 46).
+// Starts cleanly after first user gesture; includes RPM engine harmonics, filtered drift screech,
+// rain noise ambience, boost burst, and pitch-varied crash impacts.
+
+export class DriftAudio {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.engineGain = null;
+    this.engineOsc1 = null;
+    this.engineOsc2 = null;
+    this.engineFilter = null;
+    this.screechGain = null;
+    this.screechFilter = null;
+    this.rainGain = null;
+    this.started = false;
+    this.muted = false;
+    this.lastHitAt = 0;
+    this.lastBoost = 0;
+  }
+
+  start() {
+    if (this.started || typeof window === 'undefined') return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    this.ctx = ctx;
+
+    const master = ctx.createGain();
+    master.gain.value = this.muted ? 0 : 0.42;
+    master.connect(ctx.destination);
+    this.master = master;
+
+    // 1. Engine loop: dual detuned saw/triangle through lowpass filter modulated by speed & boost.
+    const engFilter = ctx.createBiquadFilter();
+    engFilter.type = 'lowpass';
+    engFilter.frequency.value = 340;
+    engFilter.Q.value = 2.0;
+
+    const engGain = ctx.createGain();
+    engGain.gain.value = 0.0;
+    engFilter.connect(engGain);
+    engGain.connect(master);
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'sawtooth';
+    osc1.frequency.value = 62;
+    const osc2 = ctx.createOscillator();
+    osc2.type = 'triangle';
+    osc2.frequency.value = 124;
+    osc1.connect(engFilter);
+    osc2.connect(engFilter);
+    osc1.start();
+    osc2.start();
+
+    this.engineFilter = engFilter;
+    this.engineGain = engGain;
+    this.engineOsc1 = osc1;
+    this.engineOsc2 = osc2;
+
+    // Shared white noise buffer for rain, screech, and crash bursts.
+    const len = ctx.sampleRate * 2;
+    const noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    this.noiseBuf = noiseBuf;
+
+    // 2. Rain ambience loop (soft bandpass noise).
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = noiseBuf;
+    rainSrc.loop = true;
+    const rainFilter = ctx.createBiquadFilter();
+    rainFilter.type = 'bandpass';
+    rainFilter.frequency.value = 1850;
+    rainFilter.Q.value = 0.45;
+    const rainGain = ctx.createGain();
+    rainGain.gain.value = 0.0;
+    rainSrc.connect(rainFilter);
+    rainFilter.connect(rainGain);
+    rainGain.connect(master);
+    rainSrc.start();
+    this.rainGain = rainGain;
+
+    // 3. Tyre drift screech loop.
+    const scrSrc = ctx.createBufferSource();
+    scrSrc.buffer = noiseBuf;
+    scrSrc.loop = true;
+    const scrFilter = ctx.createBiquadFilter();
+    scrFilter.type = 'bandpass';
+    scrFilter.frequency.value = 1350;
+    scrFilter.Q.value = 7.5;
+    const scrGain = ctx.createGain();
+    scrGain.gain.value = 0.0;
+    scrSrc.connect(scrFilter);
+    scrFilter.connect(scrGain);
+    scrGain.connect(master);
+    scrSrc.start();
+    this.screechFilter = scrFilter;
+    this.screechGain = scrGain;
+
+    this.started = true;
+  }
+
+  setMuted(muted) {
+    this.muted = muted;
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(muted ? 0 : 0.42, this.ctx.currentTime, 0.05);
+    }
+  }
+
+  playImpact(strength = 0.5) {
+    if (!this.started || this.muted || !this.ctx || !this.noiseBuf) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const pitchVar = 0.95 + Math.random() * 0.10; // ±5% pitch variation (Prompt 43/46)
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.playbackRate.value = pitchVar;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(620 * pitchVar, now);
+    filter.frequency.exponentialRampToValueAtTime(110, now + 0.28);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(Math.min(0.6, 0.22 + strength * 0.45), now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.master);
+    src.start(now);
+    src.stop(now + 0.36);
+
+    // Subtle bass thump
+    const thump = ctx.createOscillator();
+    thump.frequency.setValueAtTime(105 * pitchVar, now);
+    thump.frequency.exponentialRampToValueAtTime(34, now + 0.18);
+    const tg = ctx.createGain();
+    tg.gain.setValueAtTime(0.32 * strength, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    thump.connect(tg);
+    tg.connect(this.master);
+    thump.start(now);
+    thump.stop(now + 0.22);
+  }
+
+  playBoost() {
+    if (!this.started || this.muted || !this.ctx || !this.noiseBuf) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(340, now);
+    filter.frequency.exponentialRampToValueAtTime(2200, now + 0.25);
+    filter.frequency.exponentialRampToValueAtTime(520, now + 0.8);
+    filter.Q.value = 1.6;
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.28, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.master);
+    src.start(now);
+    src.stop(now + 0.9);
+  }
+
+  update(heroCar, rainOn, enabled) {
+    if (!this.started || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.ctx.state === 'suspended' && enabled) {
+      this.ctx.resume().catch(() => {});
+    }
+    this.setMuted(!enabled);
+    if (!enabled) return;
+
+    const speed = heroCar ? Math.min(54, heroCar.sp || 0) : 0;
+    const speedNorm = speed / 42;
+    const boosting = heroCar && (heroCar.bt || 0) > 0;
+    const drifting = heroCar && !!heroCar.dr;
+
+    // Engine RPM modulation + 4 dB ducking when boosting.
+    const freq = 52 + speedNorm * 135 + (boosting ? 32 : 0) + (drifting ? 14 : 0);
+    this.engineOsc1.frequency.setTargetAtTime(freq, now, 0.06);
+    this.engineOsc2.frequency.setTargetAtTime(freq * 1.98, now, 0.06);
+    this.engineFilter.frequency.setTargetAtTime(280 + speedNorm * 950 + (boosting ? 600 : 0), now, 0.08);
+    this.engineGain.gain.setTargetAtTime(0.06 + speedNorm * 0.14 + (boosting ? 0.04 : 0), now, 0.08);
+
+    // Rain ambience.
+    this.rainGain.gain.setTargetAtTime(rainOn ? 0.095 : 0.0, now, 0.2);
+
+    // Drift tyre screech.
+    this.screechGain.gain.setTargetAtTime(drifting && speed > 10 ? 0.07 + speedNorm * 0.08 : 0.0, now, 0.05);
+    this.screechFilter.frequency.setTargetAtTime(1180 + speedNorm * 540, now, 0.08);
+
+    // Trigger one-shot boost / hit effects cleanly.
+    if (heroCar) {
+      if ((heroCar.bt || 0) > 0.15 && this.lastBoost <= 0.15) this.playBoost();
+      this.lastBoost = heroCar.bt || 0;
+      if (heroCar.ha && heroCar.ha !== this.lastHitAt) {
+        if (this.lastHitAt > 0) this.playImpact(heroCar.hs || 0.45);
+        this.lastHitAt = heroCar.ha;
+      }
+    }
+  }
+
+  dispose() {
+    if (this.ctx) {
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+    }
+    this.started = false;
+  }
+}

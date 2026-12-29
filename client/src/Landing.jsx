@@ -21,6 +21,13 @@ const GAMES = [
     players: '3–4 players · 10 min',
     text: 'Work as a team. Solve three locks together before the time runs out.',
   },
+  {
+    name: 'NEON KAIDO',
+    tone: 'coral',
+    players: '1 player · 3D WebGPU / Desktop',
+    text: 'Open-world cyberpunk street driving and racing right in your browser.',
+    href: '/neon-kaido/',
+  },
 ];
 
 function CheckIcon() {
@@ -133,9 +140,24 @@ function StepPadIcon() {
   );
 }
 
+function NeonArt() {
+  return (
+    <svg viewBox="0 0 170 100" aria-hidden="true" focusable="false">
+      <rect x="18" y="54" width="134" height="24" rx="10" fill="#1f1a4f" />
+      <path d="M40 56l16-20h58l18 20z" fill="#1f1a4f" />
+      <path d="M48 54l12-14h48l14 14z" fill="#5ef6ff" opacity=".8" />
+      <circle cx="48" cy="78" r="11" fill="#0f1224" stroke="#fcee0a" strokeWidth="4" />
+      <circle cx="122" cy="78" r="11" fill="#0f1224" stroke="#fcee0a" strokeWidth="4" />
+      <rect x="136" y="61" width="16" height="6" rx="3" fill="#ff6158" />
+      <rect x="18" y="61" width="14" height="6" rx="3" fill="#5ef6ff" />
+    </svg>
+  );
+}
+
 function GameArt({ name }) {
   if (name === 'Impostor') return <ImpostorArt />;
   if (name === 'One-Word Clue') return <ClueArt />;
+  if (name === 'NEON KAIDO') return <NeonArt />;
   return <EscapeArt />;
 }
 
@@ -273,7 +295,7 @@ export default function Landing() {
         <section className="v4-games" aria-labelledby="v4-games-title">
           <div className="v4-sec-head">
             <span className="v4-kicker">PICK A GAME</span>
-            <h2 id="v4-games-title">Three ways to start the party</h2>
+            <h2 id="v4-games-title">Four ways to play</h2>
           </div>
           <div className="v4-game-grid">
             {GAMES.map((g) => (
@@ -283,6 +305,11 @@ export default function Landing() {
                   <span className="v4-players">{g.players}</span>
                   <h3>{g.name}</h3>
                   <p>{g.text}</p>
+                  {g.href && (
+                    <a className="v4-btn v4-btn-coral" href={g.href} style={{ marginTop: 12, display: 'inline-flex' }}>
+                      Play NEON KAIDO <span aria-hidden="true">→</span>
+                    </a>
+                  )}
                 </div>
               </article>
             ))}

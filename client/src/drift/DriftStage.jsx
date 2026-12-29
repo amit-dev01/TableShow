@@ -1,0 +1,788 @@
+import { Suspense, useEffect, useMemo, useRef } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Environment, MeshReflectorMaterial } from '@react-three/drei';
+import * as THREE from 'three';
+import { getTrack, sampleAtS } from './tracks.js';
+import { getCityConfig } from './cities.js';
+import { useContactShadowTexture, useDriftTextures, useSoftParticleTexture } from './useDriftTextures.js';
+import { BlenderCar, BlenderCityEnvironment } from './DriftModels.jsx';
+import { DriftParticles, PooledStreetLamps, RainSystem } from './DriftAtmosphere.jsx';
+import DriftPostFX from './DriftPostFX.jsx';
+import { DriftAudio } from './audio.js';
+
+const ROAD_Y = 0;
+
+function makeRibbonGeometry(track, leftOffset, rightOffset, y = 0, uvWidth = 10, uvRepeatLen = 8) {
+  const segs = track.samples;
+  const n = segs.length;
+  const positions = new Float32Array((n + 1) * 2 * 3);
+  const normals = new Float32Array((n + 1) * 2 * 3);
+  const uvs = new Float32Array((n + 1) * 2 * 2);
+  const indices = new Uint32Array(n * 6);
+
+  for (let i = 0; i <= n; i++) {
+    const p = segs[i % n];
+    const sVal = i === n ? track.length : p.s;
+    const lx = p.x + p.rx * leftOffset;
+    const lz = p.z + p.rz * leftOffset;
+    const rx = p.x + p.rx * rightOffset;
+    const rz = p.z + p.rz * rightOffset;
+
+    const vi = i * 6;
+    positions[vi] = lx; positions[vi + 1] = y; positions[vi + 2] = lz;
+    positions[vi + 3] = rx; positions[vi + 4] = y; positions[vi + 5] = rz;
+    normals[vi] = 0; normals[vi + 1] = 1; normals[vi + 2] = 0;
+    normals[vi + 3] = 0; normals[vi + 4] = 1; normals[vi + 5] = 0;
+
+    const ui = i * 4;
+    const v = sVal / uvRepeatLen;
+    const uRight = (rightOffset - leftOffset) / uvWidth;
+    uvs[ui] = 0; uvs[ui + 1] = v;
+    uvs[ui + 2] = uRight; uvs[ui + 3] = v;
+
+    if (i < n) {
+      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+      const ii = i * 6;
+      indices[ii] = a; indices[ii + 1] = c; indices[ii + 2] = b;
+      indices[ii + 3] = b; indices[ii + 4] = c; indices[ii + 5] = d;
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('uv2', new THREE.BufferAttribute(uvs.slice(), 2));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function makeWallGeometry(track, offset, height = 0.72, thickness = 0.55) {
+  const segs = track.samples;
+  const n = segs.length;
+  const halfT = thickness * 0.5;
+  const verts = [], norms = [], uvs = [], idx = [];
+  let cursor = 0;
+
+  const pushStrip = (offA, yA, offB, yB, nxSign, ny) => {
+    const start = cursor;
+    for (let i = 0; i <= n; i++) {
+      const p = segs[i % n];
+      const sVal = i === n ? track.length : p.s;
+      verts.push(p.x + p.rx * offA, yA, p.z + p.rz * offA);
+      verts.push(p.x + p.rx * offB, yB, p.z + p.rz * offB);
+      norms.push(p.rx * nxSign, ny, p.rz * nxSign);
+      norms.push(p.rx * nxSign, ny, p.rz * nxSign);
+      uvs.push(sVal / 4, 0, sVal / 4, 1);
+      if (i < n) {
+        const a = start + i * 2, b = a + 1, c = a + 2, d = a + 3;
+        idx.push(a, c, b, b, c, d);
+      }
+      cursor += 2;
+    }
+  };
+
+  pushStrip(offset - halfT, 0, offset - halfT, height, -1, 0);
+  pushStrip(offset - halfT, height, offset + halfT, height, 0, 1);
+  pushStrip(offset + halfT, height, offset + halfT, 0, 1, 0);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(norms, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+// Road surface, sidewalks, curbs, dashed stripes, and start/finish gantry.
+// Automatically upgrades from flat graybox -> full PBR maps -> wet puddle Fresnel reflections!
+function TrackSurface({ track, city, effects, textures }) {
+  const hw = track.halfWidth;
+  const roadGeo = useMemo(() => makeRibbonGeometry(track, -hw, hw, ROAD_Y, 8.5, 8.5), [track, hw]);
+  const leftWalkGeo = useMemo(() => makeRibbonGeometry(track, -(hw + 5.8), -hw, 0.16, 4.0, 4.0), [track, hw]);
+  const rightWalkGeo = useMemo(() => makeRibbonGeometry(track, hw, hw + 5.8, 0.16, 4.0, 4.0), [track, hw]);
+  const leftWallGeo = useMemo(() => makeWallGeometry(track, -(hw + 0.3), 0.72, 0.55), [track, hw]);
+  const rightWallGeo = useMemo(() => makeWallGeometry(track, hw + 0.3, 0.72, 0.55), [track, hw]);
+  const stripeRef = useRef();
+
+  const stripeMatrices = useMemo(() => {
+    const arr = [];
+    const dummy = new THREE.Object3D();
+    const count = Math.floor(track.length / 8);
+    for (let i = 0; i < count; i++) {
+      const p = sampleAtS(track, i * 8);
+      dummy.position.set(p.x, 0.025, p.z);
+      dummy.rotation.set(0, Math.atan2(p.tx, p.tz), 0);
+      dummy.scale.set(0.22, 0.02, 3.6);
+      dummy.updateMatrix();
+      arr.push(dummy.matrix.clone());
+    }
+    return arr;
+  }, [track]);
+
+  useEffect(() => {
+    if (!stripeRef.current) return;
+    stripeMatrices.forEach((m, i) => stripeRef.current.setMatrixAt(i, m));
+    stripeRef.current.instanceMatrix.needsUpdate = true;
+  }, [stripeMatrices]);
+
+  useEffect(() => () => {
+    roadGeo.dispose();
+    leftWalkGeo.dispose();
+    rightWalkGeo.dispose();
+    leftWallGeo.dispose();
+    rightWallGeo.dispose();
+  }, [roadGeo, leftWalkGeo, rightWalkGeo, leftWallGeo, rightWallGeo]);
+
+  const sil = effects.silhouetteMode;
+  const pbr = effects.pbrTextures && !sil;
+  const wet = effects.wetRoad && !sil;
+  const roadColor = sil ? '#ffffff' : wet ? '#9ea3ad' : pbr ? '#e0e0e0' : city.roadBase;
+  const roadRough = wet ? 0.32 : city.roadRoughness;
+
+  return (
+    <group>
+      {/* Distant dark city ground skirt */}
+      <mesh rotation-x={-Math.PI / 2} position-y={-0.14} receiveShadow>
+        <planeGeometry args={[1000, 1000]} />
+        <meshStandardMaterial color={sil ? '#ffffff' : '#0b0e16'} roughness={1} />
+      </mesh>
+
+      {/* Road ribbon: switches between wet Fresnel planar reflection & crisp PBR asphalt */}
+      <mesh geometry={roadGeo} receiveShadow>
+        {wet ? (
+          <MeshReflectorMaterial
+            blur={[180, 56]}
+            resolution={512}
+            mixBlur={0.85}
+            mixStrength={38}
+            depthScale={0.5}
+            minDepthThreshold={0.35}
+            maxDepthThreshold={1.4}
+            mirror={0.84}
+            color={roadColor}
+            roughness={roadRough}
+            metalness={0.14}
+            map={pbr ? textures.road.map : null}
+            normalMap={pbr ? textures.road.normalMap : null}
+            normalScale={pbr ? new THREE.Vector2(0.85, 0.85) : undefined}
+            roughnessMap={textures.puddleMask}
+            aoMap={pbr ? textures.road.aoMap : null}
+            aoMapIntensity={0.45}
+          />
+        ) : sil ? (
+          <meshBasicMaterial color="#ffffff" />
+        ) : (
+          <meshStandardMaterial
+            color={roadColor}
+            roughness={roadRough}
+            metalness={0}
+            map={pbr ? textures.road.map : null}
+            normalMap={pbr ? textures.road.normalMap : null}
+            normalScale={pbr ? new THREE.Vector2(1.1, 1.1) : undefined}
+            roughnessMap={pbr ? textures.road.roughnessMap : null}
+            aoMap={pbr ? textures.road.aoMap : null}
+            aoMapIntensity={0.7}
+          />
+        )}
+      </mesh>
+
+      {/* Sidewalks */}
+      <mesh geometry={leftWalkGeo} receiveShadow>
+        {sil ? <meshBasicMaterial color="#e8e8e8" /> : (
+          <meshStandardMaterial
+            color={pbr ? '#d8d2ca' : city.sidewalk}
+            roughness={wet ? 0.50 : 0.88}
+            map={pbr ? textures.sidewalk.map : null}
+            normalMap={pbr ? textures.sidewalk.normalMap : null}
+            roughnessMap={pbr ? textures.sidewalk.roughnessMap : null}
+          />
+        )}
+      </mesh>
+      <mesh geometry={rightWalkGeo} receiveShadow>
+        {sil ? <meshBasicMaterial color="#e8e8e8" /> : (
+          <meshStandardMaterial
+            color={pbr ? '#d8d2ca' : city.sidewalk}
+            roughness={wet ? 0.50 : 0.88}
+            map={pbr ? textures.sidewalk.map : null}
+            normalMap={pbr ? textures.sidewalk.normalMap : null}
+            roughnessMap={pbr ? textures.sidewalk.roughnessMap : null}
+          />
+        )}
+      </mesh>
+
+      {/* Barriers */}
+      <mesh geometry={leftWallGeo} castShadow receiveShadow>
+        <meshStandardMaterial color={sil ? '#0f0f0f' : city.curbB} roughness={wet ? 0.52 : 0.85} />
+      </mesh>
+      <mesh geometry={rightWallGeo} castShadow receiveShadow>
+        <meshStandardMaterial color={sil ? '#0f0f0f' : city.curbB} roughness={wet ? 0.52 : 0.85} />
+      </mesh>
+
+      {/* Center dashed line */}
+      <instancedMesh ref={stripeRef} args={[null, null, stripeMatrices.length]}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color={sil ? '#ffffff' : '#d8d4c8'} roughness={wet ? 0.35 : 0.7} />
+      </instancedMesh>
+
+      {/* Start/Finish gantry */}
+      <StartGantry track={track} city={city} sil={sil} nightOn={effects.nightLights} />
+    </group>
+  );
+}
+
+// Placeholder graybox buildings + poles used ONLY when blenderModels toggle is OFF (Phase 0 comparison!).
+function GrayboxEnvironment({ track, city, effects }) {
+  const hw = track.halfWidth;
+  const sil = effects.silhouetteMode;
+  const { buildingMatrices, buildingColors, lamps } = useMemo(() => {
+    const bMat = [], bCol = [], lArr = [];
+    const dummy = new THREE.Object3D();
+    const bStep = 14;
+    const bCount = Math.floor(track.length / bStep);
+    const seed = track.id === 'kolkata' ? 11 : track.id === 'tokyo' ? 29 : 47;
+    const rand = (k) => {
+      const x = Math.sin(k * 12.9898 + seed * 78.233) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    for (let i = 0; i < bCount; i++) {
+      const p = sampleAtS(track, i * bStep + 4);
+      const yaw = Math.atan2(p.tx, p.tz);
+      for (const side of [-1, 1]) {
+        const w = 10.5 + rand(i * 7 + side) * 2.5;
+        const d = 10 + rand(i * 13 + side * 3) * 8;
+        const h = track.id === 'tokyo' ? 14 + rand(i * 19 + side) * 26 : 9 + rand(i * 19 + side) * 14;
+        const lat = side * (hw + 6.5 + d * 0.5);
+        dummy.position.set(p.x + p.rx * lat, h * 0.5, p.z + p.rz * lat);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(d, h, w);
+        dummy.updateMatrix();
+        bMat.push(dummy.matrix.clone());
+        bCol.push(new THREE.Color(city.buildingPalette[Math.floor(rand(i * 23 + side * 5) * city.buildingPalette.length)]));
+      }
+    }
+    const lCount = Math.floor(track.length / city.lampSpacing);
+    for (let i = 0; i < lCount; i++) {
+      const p = sampleAtS(track, i * city.lampSpacing);
+      const yaw = Math.atan2(p.tx, p.tz);
+      for (const side of [-1, 1]) {
+        const lat = side * (hw + 1.4);
+        lArr.push({ pos: [p.x + p.rx * lat, city.lampHeight, p.z + p.rz * lat], side, yaw });
+      }
+    }
+    return { buildingMatrices: bMat, buildingColors: bCol, lamps: lArr };
+  }, [track, city, hw]);
+
+  const buildRef = useRef();
+  useEffect(() => {
+    if (!buildRef.current) return;
+    buildingMatrices.forEach((m, i) => {
+      buildRef.current.setMatrixAt(i, m);
+      buildRef.current.setColorAt(i, buildingColors[i]);
+    });
+    buildRef.current.instanceMatrix.needsUpdate = true;
+    if (buildRef.current.instanceColor) buildRef.current.instanceColor.needsUpdate = true;
+  }, [buildingMatrices, buildingColors]);
+
+  return (
+    <group>
+      <instancedMesh ref={buildRef} args={[null, null, buildingMatrices.length]} castShadow receiveShadow>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color={sil ? '#0f0f0f' : '#ffffff'} roughness={0.86} />
+      </instancedMesh>
+      {lamps.map((l, i) => (
+        <group key={i} position={[l.pos[0], 0, l.pos[2]]} rotation-y={l.yaw}>
+          <mesh position-y={city.lampHeight * 0.5} castShadow>
+            <cylinderGeometry args={[0.09, 0.14, city.lampHeight, 8]} />
+            <meshStandardMaterial color={sil ? '#000000' : '#2a2e38'} roughness={0.6} metalness={0.8} />
+          </mesh>
+          <mesh position={[-l.side * 0.9, city.lampHeight, 0]}>
+            <boxGeometry args={[1.8, 0.14, 0.24]} />
+            <meshStandardMaterial color={sil ? '#000000' : '#2a2e38'} roughness={0.6} metalness={0.8} />
+          </mesh>
+          <mesh position={[-l.side * 1.65, city.lampHeight - 0.1, 0]}>
+            <boxGeometry args={[0.45, 0.12, 0.28]} />
+            <meshBasicMaterial color={sil ? '#000000' : city.lampColor} toneMapped={false} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+function StartGantry({ track, city, sil, nightOn }) {
+  const start = sampleAtS(track, 0);
+  const yaw = Math.atan2(start.tx, start.tz);
+  const hw = track.halfWidth + 1.0;
+  return (
+    <group position={[start.x, 0, start.z]} rotation-y={yaw}>
+      <mesh position={[-hw, 3.6, 0]} castShadow>
+        <boxGeometry args={[0.8, 7.2, 0.8]} />
+        <meshStandardMaterial color={sil ? '#000000' : '#252932'} roughness={0.5} metalness={0.65} />
+      </mesh>
+      <mesh position={[hw, 3.6, 0]} castShadow>
+        <boxGeometry args={[0.8, 7.2, 0.8]} />
+        <meshStandardMaterial color={sil ? '#000000' : '#252932'} roughness={0.5} metalness={0.65} />
+      </mesh>
+      <mesh position={[0, 6.7, 0]} castShadow>
+        <boxGeometry args={[hw * 2 + 1.2, 1.4, 0.7]} />
+        <meshStandardMaterial color={sil ? '#000000' : '#181c24'} roughness={0.45} metalness={0.5} />
+      </mesh>
+      <mesh position={[0, 6.7, 0.37]}>
+        <planeGeometry args={[hw * 1.65, 0.82]} />
+        <meshStandardMaterial
+          color={sil ? '#000000' : city.accentNeon[0]}
+          emissive={sil ? '#000000' : city.accentNeon[0]}
+          emissiveIntensity={nightOn ? 2.4 : 0.4}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh position={[0, 6.7, -0.37]} rotation-y={Math.PI}>
+        <planeGeometry args={[hw * 1.65, 0.82]} />
+        <meshStandardMaterial
+          color={sil ? '#000000' : city.accentNeon[0]}
+          emissive={sil ? '#000000' : city.accentNeon[0]}
+          emissiveIntensity={nightOn ? 2.4 : 0.4}
+          toneMapped={false}
+        />
+      </mesh>
+      {Array.from({ length: 12 }, (_, i) => (
+        <mesh key={i} position={[-track.halfWidth + 0.7 + i * ((track.halfWidth * 2) / 12), 0.03, 0]} rotation-x={-Math.PI / 2}>
+          <planeGeometry args={[(track.halfWidth * 2) / 12 - 0.06, 1.4]} />
+          <meshStandardMaterial color={i % 2 === 0 ? '#f1f5f9' : '#0f172a'} roughness={0.7} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+// Placeholder graybox car used ONLY when blenderModels toggle is OFF (Phase 0).
+function GrayboxCar({ carRef, initial, effects }) {
+  const root = useRef();
+  const body = useRef();
+  const fl = useRef(), fr = useRef(), rl = useRef(), rr = useRef();
+  const sil = effects.silhouetteMode;
+
+  useFrame((_, rawDt) => {
+    const dt = Math.min(0.05, rawDt);
+    const c = carRef.current;
+    if (!c || !root.current) return;
+    const k = Math.min(1, dt * 16);
+    root.current.position.x += (c.x - root.current.position.x) * k;
+    root.current.position.z += (c.z - root.current.position.z) * k;
+    let dy = c.y - root.current.rotation.y;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    root.current.rotation.y += dy * k;
+    if (body.current) {
+      body.current.rotation.x += ((c.bp || 0) - body.current.rotation.x) * k;
+      body.current.rotation.z += ((c.br || 0) - body.current.rotation.z) * k;
+    }
+    const steer = c.sa || 0, spin = c.ws || 0;
+    if (fl.current) { fl.current.rotation.y = steer; fl.current.children[0].rotation.x = spin; }
+    if (fr.current) { fr.current.rotation.y = steer; fr.current.children[0].rotation.x = spin; }
+    if (rl.current) rl.current.children[0].rotation.x = spin;
+    if (rr.current) rr.current.children[0].rotation.x = spin;
+  });
+
+  const bm = sil ? '#050505' : initial.c;
+  return (
+    <group ref={root} position={[initial.x, 0, initial.z]} rotation-y={initial.y}>
+      <group ref={body}>
+        <mesh position={[0, 0.56, 0]} castShadow receiveShadow><boxGeometry args={[1.9, 0.62, 4.25]} /><meshStandardMaterial color={bm} roughness={0.45} /></mesh>
+        <mesh position={[0, 1.08, -0.2]} castShadow receiveShadow><boxGeometry args={[1.56, 0.48, 2.05]} /><meshStandardMaterial color={sil ? '#050505' : '#141923'} roughness={0.2} /></mesh>
+        <mesh position={[0, 1.06, -1.96]} castShadow><boxGeometry args={[1.76, 0.08, 0.34]} /><meshStandardMaterial color={sil ? '#050505' : '#11151d'} roughness={0.4} /></mesh>
+        <mesh position={[-0.64, 0.62, 2.135]}><boxGeometry args={[0.38, 0.16, 0.04]} /><meshBasicMaterial color={sil ? '#050505' : '#ffe8c4'} toneMapped={false} /></mesh>
+        <mesh position={[0.64, 0.62, 2.135]}><boxGeometry args={[0.38, 0.16, 0.04]} /><meshBasicMaterial color={sil ? '#050505' : '#ffe8c4'} toneMapped={false} /></mesh>
+        <mesh position={[-0.64, 0.62, -2.135]}><boxGeometry args={[0.42, 0.16, 0.04]} /><meshBasicMaterial color={sil ? '#050505' : '#ff2d46'} toneMapped={false} /></mesh>
+        <mesh position={[0.64, 0.62, -2.135]}><boxGeometry args={[0.42, 0.16, 0.04]} /><meshBasicMaterial color={sil ? '#050505' : '#ff2d46'} toneMapped={false} /></mesh>
+      </group>
+      {[
+        { ref: fl, p: [-0.94, 0.36, 1.32] },
+        { ref: fr, p: [0.94, 0.36, 1.32] },
+        { ref: rl, p: [-0.94, 0.36, -1.32] },
+        { ref: rr, p: [0.94, 0.36, -1.32] },
+      ].map((w, i) => (
+        <group key={i} ref={w.ref} position={w.p}>
+          <mesh rotation-z={Math.PI / 2} castShadow><cylinderGeometry args={[0.36, 0.36, 0.28, 16]} /><meshStandardMaterial color={sil ? '#050505' : '#0a0a0b'} roughness={0.92} /></mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+// Camera rig + trauma shake (Prompt 40) + FOV kick (Prompt 39) + 2P split-screen + metrics + debug hook.
+function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffects, useComposer, audioRef }) {
+  const { gl, scene, camera, size } = useThree();
+  const cam2 = useMemo(() => new THREE.PerspectiveCamera(56, 1, 0.2, 520), []);
+  const smoothPos = useRef(new THREE.Vector3(2, 4, 8));
+  const smoothLook = useRef(new THREE.Vector3(0, 1.1, -18));
+  const smoothPos2 = useRef(new THREE.Vector3(-2, 4, 8));
+  const smoothLook2 = useRef(new THREE.Vector3(0, 1.1, -18));
+  const trauma = useRef(0);
+  const lastHit = useRef(0);
+  const fixedCam = useRef(null);
+  const perfRef = useRef({ frames: 0, accMs: 0, lastPush: performance.now(), lastFrame: performance.now() });
+
+  useEffect(() => {
+    window.__DRIFT_DEBUG__ = {
+      setCamera: (pos, look, fov) => {
+        if (!pos) { fixedCam.current = null; return; }
+        fixedCam.current = { pos, look: look || [0, 1.2, 0], fov: fov || 50 };
+      },
+      getMetrics: () => ({
+        calls: gl.info.render.calls,
+        tris: gl.info.render.triangles,
+        geoms: gl.info.memory.geometries,
+        textures: gl.info.memory.textures,
+      }),
+      setEffect: (k, v) => setEffects((p) => ({ ...p, [k]: v })),
+      setEffects: (obj) => setEffects((p) => ({ ...p, ...obj })),
+      setCity: (c) => setCity && setCity(c),
+      getCars: () => carsRef.current.map((r) => r.current),
+    };
+    return () => { delete window.__DRIFT_DEBUG__; };
+  }, [gl, carsRef, setEffects, setCity]);
+
+  const updateChaseCam = (cam, targetCar, posVec, lookVec, dt, w, h, packMode, shakeAmt) => {
+    const yaw = targetCar.y || 0;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const dist = packMode ? 11.2 : 7.6;
+    const height = packMode ? 4.4 : 2.85;
+    const lookAhead = packMode ? 5.5 : 4.2;
+
+    const desiredPosX = targetCar.x - fx * dist;
+    const desiredPosZ = targetCar.z - fz * dist;
+    const desiredLookX = targetCar.x + fx * lookAhead;
+    const desiredLookZ = targetCar.z + fz * lookAhead;
+
+    const pLerp = 1 - Math.exp(-7.5 * dt);
+    const lLerp = 1 - Math.exp(-11 * dt);
+    posVec.x += (desiredPosX - posVec.x) * pLerp;
+    posVec.y += (height - posVec.y) * pLerp;
+    posVec.z += (desiredPosZ - posVec.z) * pLerp;
+    lookVec.x += (desiredLookX - lookVec.x) * lLerp;
+    lookVec.y += (1.15 - lookVec.y) * lLerp;
+    lookVec.z += (desiredLookZ - lookVec.z) * lLerp;
+
+    const speedRatio = Math.min(1, (targetCar.sp || 0) / 42);
+    const targetFov = effects.fovKick ? 55 + speedRatio * 14 + ((targetCar.bt || 0) > 0 ? 6 : 0) : 55;
+    cam.fov += (targetFov - cam.fov) * Math.min(1, dt * 6);
+    cam.aspect = Math.max(0.2, w / Math.max(1, h));
+    cam.updateProjectionMatrix();
+
+    cam.position.copy(posVec);
+    if (shakeAmt > 0.001) {
+      const t = performance.now() * 0.04;
+      cam.position.x += Math.sin(t * 2.3) * shakeAmt * 0.16;
+      cam.position.y += Math.cos(t * 3.1) * shakeAmt * 0.12;
+    }
+    cam.lookAt(lookVec);
+    if (shakeAmt > 0.001) {
+      cam.rotation.z += Math.sin(performance.now() * 0.05) * shakeAmt * 0.025;
+    }
+  };
+
+  useFrame((_, rawDt) => {
+    const dt = Math.min(0.05, rawDt);
+    const now = performance.now();
+    const frameMs = now - perfRef.current.lastFrame;
+    perfRef.current.lastFrame = now;
+    perfRef.current.frames += 1;
+    perfRef.current.accMs += frameMs;
+
+    const all = carsRef.current.map((r) => r.current).filter(Boolean);
+    const humans = all.filter((c) => !c.ai);
+    const hero = humans[0] || all[0] || null;
+    if (hero && hero.ha && hero.ha !== lastHit.current) {
+      if (lastHit.current > 0 && effects.cameraShake) {
+        trauma.current = Math.min(1, trauma.current + (hero.hs || 0.35));
+      }
+      lastHit.current = hero.ha;
+    }
+    trauma.current = Math.max(0, trauma.current - dt * 1.2); // Prompt 40 decay
+    const shakeAmt = effects.cameraShake ? trauma.current * trauma.current * (effects.shakeScale || 1) : 0;
+
+    if (audioRef.current) {
+      audioRef.current.update(hero, effects.rain, effects.audio);
+    }
+
+    const w = size.width;
+    const h = size.height;
+    const isSplit = !fixedCam.current && humans.length === 2;
+
+    if (fixedCam.current) {
+      const fc = fixedCam.current;
+      camera.fov = fc.fov;
+      camera.aspect = Math.max(0.2, w / Math.max(1, h));
+      camera.updateProjectionMatrix();
+      camera.position.set(fc.pos[0], fc.pos[1], fc.pos[2]);
+      camera.lookAt(fc.look[0], fc.look[1], fc.look[2]);
+      if (!useComposer) {
+        gl.setScissorTest(false);
+        gl.setViewport(0, 0, w, h);
+        gl.render(scene, camera);
+      }
+    } else if (isSplit) {
+      const half = Math.floor(w / 2);
+      gl.setScissorTest(true);
+      updateChaseCam(camera, humans[0], smoothPos.current, smoothLook.current, dt, half, h, false, shakeAmt);
+      gl.setViewport(0, 0, half, h);
+      gl.setScissor(0, 0, half, h);
+      gl.render(scene, camera);
+      updateChaseCam(cam2, humans[1], smoothPos2.current, smoothLook2.current, dt, w - half, h, false, shakeAmt);
+      gl.setViewport(half, 0, w - half, h);
+      gl.setScissor(half, 0, w - half, h);
+      gl.render(scene, cam2);
+      gl.setScissorTest(false);
+    } else {
+      const target = humans.length === 1 ? humans[0] : (all.find((c) => c.rk === 1) || all[0]);
+      if (target) {
+        updateChaseCam(camera, target, smoothPos.current, smoothLook.current, dt, w, h, humans.length > 2, shakeAmt);
+      }
+      if (!useComposer) {
+        gl.setScissorTest(false);
+        gl.setViewport(0, 0, w, h);
+        gl.render(scene, camera);
+      }
+    }
+
+    if (now - perfRef.current.lastPush > 500 && perfRef.current.frames > 0) {
+      const avgMs = perfRef.current.accMs / perfRef.current.frames;
+      onMetrics({
+        fps: Math.round(1000 / Math.max(1, avgMs)),
+        ms: avgMs,
+        calls: gl.info.render.calls,
+        tris: gl.info.render.triangles,
+        cityId,
+      });
+      perfRef.current.frames = 0;
+      perfRef.current.accMs = 0;
+      perfRef.current.lastPush = now;
+    }
+  }, useComposer ? 0 : 1);
+
+  return null;
+}
+
+function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects, onMetrics, onCityChange, isSplit, audioRef }) {
+  const track = useMemo(() => getTrack(cityId), [cityId]);
+  const city = useMemo(() => getCityConfig(cityId), [cityId]);
+  const textures = useDriftTextures(cityId);
+  const contactTex = useContactShadowTexture();
+  const softTex = useSoftParticleTexture();
+
+  // Time-of-day presets (Prompt 27)
+  const preset = effects.timePreset || 'night';
+  const bg = effects.silhouetteMode
+    ? '#ffffff'
+    : preset === 'golden'
+    ? '#c47b4a'
+    : preset === 'dusk'
+    ? '#2b2244'
+    : preset === 'overcast'
+    ? '#5a6674'
+    : effects.nightLights
+    ? city.fogColor
+    : '#64748b';
+
+  const sunColor = preset === 'golden' ? '#FFB060' : preset === 'dusk' ? '#FF8A5C' : effects.nightLights ? '#a6c2ff' : '#fff4e5';
+  const sunIntensity = effects.nightLights && preset === 'night'
+    ? 0.92
+    : preset === 'golden'
+    ? 2.8
+    : preset === 'overcast'
+    ? 0.9
+    : 1.7;
+  const envInt = effects.nightLights && preset === 'night'
+    ? 0.55
+    : preset === 'golden'
+    ? 0.6
+    : preset === 'overcast'
+    ? 0.68
+    : 0.48;
+
+  const useComposer = !isSplit && (effects.bloom || effects.filmGrade) && !effects.silhouetteMode;
+
+  return (
+    <>
+      <color attach="background" args={[bg]} />
+      {!effects.silhouetteMode && (
+        effects.volumetricFog ? (
+          <fogExp2 attach="fog" args={[bg, preset === 'golden' ? 0.0058 : effects.fogDensity * 0.30]} />
+        ) : (
+          <fog attach="fog" args={[bg, 90, 340]} />
+        )
+      )}
+
+      {!effects.silhouetteMode && (
+        <>
+          <hemisphereLight
+            args={[
+              preset === 'golden' ? '#A9C8FF' : '#6588c9',
+              preset === 'golden' ? '#9A7040' : '#3a2b20',
+              effects.nightLights && preset === 'night' ? 1.15 : 0.9,
+            ]}
+          />
+          <directionalLight
+            position={preset === 'golden' ? [60, 22, -45] : [45, 70, 35]}
+            intensity={sunIntensity}
+            color={sunColor}
+            castShadow={effects.shadows}
+            shadow-mapSize-width={2048}
+            shadow-mapSize-height={2048}
+            shadow-bias={-0.0004}
+            shadow-normalBias={0.04}
+            shadow-camera-left={-110}
+            shadow-camera-right={110}
+            shadow-camera-top={110}
+            shadow-camera-bottom={-110}
+            shadow-camera-far={280}
+          />
+        </>
+      )}
+
+      {effects.hdri && !effects.silhouetteMode && (
+        <Suspense fallback={null}>
+          <Environment files="/env/night.hdr" environmentIntensity={envInt} />
+        </Suspense>
+      )}
+
+      <TrackSurface track={track} city={city} effects={effects} textures={textures} />
+
+      <Suspense fallback={null}>
+        {effects.blenderModels ? (
+          <BlenderCityEnvironment track={track} city={city} effects={effects} textures={textures} />
+        ) : (
+          <GrayboxEnvironment track={track} city={city} effects={effects} />
+        )}
+
+        {cars.map((c, idx) => {
+          let ref = carRefMap.current.get(c.id);
+          if (!ref) {
+            ref = { current: { ...c } };
+            carRefMap.current.set(c.id, ref);
+          }
+          return effects.blenderModels ? (
+            <BlenderCar
+              key={c.id}
+              carRef={ref}
+              initial={c}
+              effects={effects}
+              city={city}
+              contactTex={contactTex}
+              isHero={idx === 0 || !c.ai}
+            />
+          ) : (
+            <GrayboxCar key={c.id} carRef={ref} initial={c} effects={effects} />
+          );
+        })}
+      </Suspense>
+
+      <PooledStreetLamps track={track} city={city} carsRef={carsListRef} softTex={softTex} enabled={effects.nightLights && !effects.silhouetteMode} />
+      <RainSystem enabled={effects.rain && !effects.silhouetteMode} city={city} />
+      <DriftParticles carsRef={carsListRef} softTex={softTex} enabled={effects.smokeSpray && !effects.silhouetteMode} />
+
+      <CameraAndPerf
+        key={useComposer ? 'composer' : 'direct'}
+        carsRef={carsListRef}
+        effects={effects}
+        onMetrics={onMetrics}
+        cityId={cityId}
+        setCity={onCityChange}
+        setEffects={setEffects}
+        useComposer={useComposer}
+        audioRef={audioRef}
+      />
+
+      {useComposer && <DriftPostFX effects={effects} city={city} />}
+    </>
+  );
+}
+
+export default function DriftStage({
+  cityId = 'kolkata',
+  snapshot,
+  initialCars = [],
+  effects,
+  setEffects,
+  onMetrics,
+  onCityChange,
+}) {
+  const cars = (snapshot && snapshot.cars) || initialCars;
+  const carRefMap = useRef(new Map());
+  const carsListRef = useRef([]);
+  const audioRef = useRef(null);
+
+  useEffect(() => {
+    const a = new DriftAudio();
+    audioRef.current = a;
+    const boot = () => a.start();
+    window.addEventListener('pointerdown', boot, { once: true });
+    window.addEventListener('keydown', boot, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', boot);
+      window.removeEventListener('keydown', boot);
+      a.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    const nextList = [];
+    for (const c of cars) {
+      let ref = carRefMap.current.get(c.id);
+      if (!ref) {
+        ref = { current: { ...c } };
+        carRefMap.current.set(c.id, ref);
+      } else {
+        ref.current = c;
+      }
+      nextList.push(ref);
+    }
+    carsListRef.current = nextList;
+  }, [cars]);
+
+  const humans = cars.filter((c) => !c.ai);
+  const isSplit = humans.length === 2;
+  const hero = humans[0] || cars[0] || null;
+  const speedRatio = effects.motionBlur && hero ? Math.max(0, Math.min(1, ((hero.sp || 0) - 18) / 30)) : 0;
+
+  return (
+    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+      <Canvas
+        shadows={effects.shadows}
+        dpr={[1, 2]}
+        camera={{ fov: 55, position: [2, 4, 8], near: 0.2, far: 520 }}
+        gl={{
+          antialias: true,
+          powerPreference: 'high-performance',
+          toneMapping: effects.toneMapping === 'agx' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping,
+          toneMappingExposure: effects.toneMapping === 'agx' ? 1.05 : 1.0,
+        }}
+      >
+        <DriftScene
+          cityId={cityId}
+          cars={cars}
+          carsListRef={carsListRef}
+          carRefMap={carRefMap}
+          effects={effects}
+          setEffects={setEffects}
+          onMetrics={onMetrics}
+          onCityChange={onCityChange}
+          isSplit={isSplit}
+          audioRef={audioRef}
+        />
+      </Canvas>
+      {/* Subtle radial speed streak vignette scaling with speed (Prompts 8 & 39; keeps center car sharp!) */}
+      {speedRatio > 0.05 && !effects.silhouetteMode && (
+        <div
+          className="drift-speed-blur"
+          style={{ opacity: speedRatio * 0.65 }}
+        />
+      )}
+    </div>
+  );
+}

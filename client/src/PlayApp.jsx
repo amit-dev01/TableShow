@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
+import DriftPhone from './drift/DriftPhone.jsx';
 import { AVATARS, fmtTime } from './shared.js';
 
 function AvatarDot({ avatar, size = 36 }) {
@@ -589,6 +590,7 @@ export default function PlayApp({ code }) {
   const [fatal, setFatal] = useState(code ? null : 'No room code. Scan the QR code again.');
   const [flashMsg, setFlashMsg] = useState(null);
   const [connStatus, setConnStatus] = useState('connected');
+  const [driftSnap, setDriftSnap] = useState(null);
   const [waiting, setWaiting] = useState(false);
   const [joining, setJoining] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -676,11 +678,13 @@ export default function PlayApp({ code }) {
     });
     s.on('player:state', (st) => {
       setState(st);
+      if (st.gameId !== 'drift') setDriftSnap(null);
       setWaiting(false);
       setNeedJoin(false);
       if (st.game && typeof st.game.remainingMs === 'number') setDeadline(Date.now() + st.game.remainingMs);
       else setDeadline(null);
     });
+    s.on('drift:snapshot', (snap) => setDriftSnap(snap));
     const onVis = () => {
       if (document.visibilityState === 'visible' && !s.connected) s.connect();
     };
@@ -691,6 +695,11 @@ export default function PlayApp({ code }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code]);
+
+  const sendDriftInput = useCallback((payload) => {
+    const s = socketRef.current;
+    if (s && s.connected) s.emit('drift:input', payload);
+  }, []);
 
   const act = (action, extra = {}) =>
     new Promise((resolve) => {
@@ -845,6 +854,9 @@ export default function PlayApp({ code }) {
         <CluePhone g={g} players={state.players} act={act} remain={remain} youId={state.youId} />
       )}
       {g && state.gameId === 'escape' && <EscapePhone g={g} act={act} remain={remain} />}
+      {g && state.gameId === 'drift' && (
+        <DriftPhone g={g} snapshot={driftSnap} sendInput={sendDriftInput} avatar={state.avatar} />
+      )}
 
       {flashMsg && <div className="phone-flash">{flashMsg}</div>}
     </div>

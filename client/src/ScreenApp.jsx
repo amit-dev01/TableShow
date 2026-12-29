@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import Stage from './Stage.jsx';
+import DriftStage from './drift/DriftStage.jsx';
+import DriftHud from './drift/DriftHud.jsx';
+import { DEFAULT_EFFECTS } from './drift/effectsConfig.js';
 import { AVATARS, fmtTime, gameTheme } from './shared.js';
 
 function AvatarDot({ avatar, size = 36 }) {
@@ -35,7 +38,7 @@ function TopBar({ state, onLobby, musicOn, onToggleMusic }) {
   );
 }
 
-function LobbyLeft({ state, selected, setSelected, onStart }) {
+function LobbyLeft({ state, selected, setSelected, onStart, onStartDriftSolo }) {
   const game = state.games.find((g) => g.id === selected) || state.games[0];
   const connected = state.players.filter((p) => p.connected).length;
   const canStart = game && connected >= game.minPlayers && connected <= game.maxPlayers;
@@ -63,7 +66,7 @@ function LobbyLeft({ state, selected, setSelected, onStart }) {
         <div className="label">PICK A GAME</div>
         {state.games.map((g) => (
           <button key={g.id} className={'game-card' + (selected === g.id ? ' on' : '')} onClick={() => setSelected(g.id)}>
-            <span className="game-ico">{g.id === 'impostor' ? '🕵️' : g.id === 'clue' ? '🧩' : '🔐'}</span>
+            <span className="game-ico">{g.id === 'impostor' ? '🕵️' : g.id === 'clue' ? '🧩' : g.id === 'drift' ? '🏎️' : '🔐'}</span>
             <span className="game-meta">
               <b>{g.name}</b>
               <small>
@@ -85,6 +88,11 @@ function LobbyLeft({ state, selected, setSelected, onStart }) {
         <button className="btn primary big" disabled={!canStart} onClick={() => onStart(selected)}>
           {canStart ? `Start ${game.name}` : note || 'Pick a game'}
         </button>
+        {selected === 'drift' && (
+          <button className="btn" onClick={() => onStartDriftSolo('kolkata')}>
+            Solo Test vs AI (Keyboard)
+          </button>
+        )}
       </div>
     </div>
   );
@@ -831,6 +839,9 @@ export default function ScreenApp({ code: initialCode }) {
     }
   });
   const [connStatus, setConnStatus] = useState('connected');
+  const [driftSnap, setDriftSnap] = useState(null);
+  const [driftEffects, setDriftEffects] = useState(DEFAULT_EFFECTS);
+  const [driftMetrics, setDriftMetrics] = useState(null);
   const audioRef = useRef(null);
   const toastTimer = useRef(null);
   const scareTimer = useRef(null);
@@ -890,7 +901,11 @@ export default function ScreenApp({ code: initialCode }) {
         s.emit('screen:create', {}, (res) => {
           if (res && res.ok) {
             codeRef.current = res.code;
-            window.history.replaceState(null, '', '/screen/' + res.code);
+            window.history.replaceState(null, '', '/screen/' + res.code + window.location.search);
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('solo') === 'drift') {
+              s.emit('action', { type: 'startDriftSolo', cityId: params.get('city') || 'kolkata' });
+            }
           } else {
             setFatal('Could not create a room. Check that the server is running.');
           }
@@ -899,7 +914,11 @@ export default function ScreenApp({ code: initialCode }) {
     });
     s.on('disconnect', () => setConnStatus('reconnecting'));
     s.on('connect_error', () => setConnStatus('reconnecting'));
-    s.on('screen:state', (st) => setState(st));
+    s.on('screen:state', (st) => {
+      setState(st);
+      if (st.gameId !== 'drift') setDriftSnap(null);
+    });
+    s.on('drift:snapshot', (snap) => setDriftSnap(snap));
     const onVis = () => {
       if (document.visibilityState === 'visible' && !s.connected) s.connect();
     };
@@ -1010,6 +1029,45 @@ export default function ScreenApp({ code: initialCode }) {
 
   const gameAction = (action, extra) => send('game', { action, ...extra });
   const startGame = (gameId) => send('startGame', { gameId });
+  const startDriftSolo = (cityId) => send('startDriftSolo', { cityId: cityId || 'kolkata' });
+
+  // Keyboard driver controls during Nightline Drift solo mode.
+  useEffect(() => {
+    if (!state || state.gameId !== 'drift' || !state.game || !state.game.soloMode) return;
+    const keys = new Set();
+    const pushKeys = () => {
+      const s = socketRef.current;
+      if (!s) return;
+      const left = keys.has('ArrowLeft') || keys.has('KeyA');
+      const right = keys.has('ArrowRight') || keys.has('KeyD');
+      const up = keys.has('ArrowUp') || keys.has('KeyW');
+      const down = keys.has('ArrowDown') || keys.has('KeyS');
+      s.emit('drift:input', {
+        steer: (right ? 1 : 0) - (left ? 1 : 0),
+        throttle: up ? 1 : 0,
+        brake: down ? 1 : 0,
+        drift: keys.has('Space'),
+        boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+      });
+    };
+    const onDown = (e) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+      keys.add(e.code);
+      pushKeys();
+    };
+    const onUp = (e) => {
+      keys.delete(e.code);
+      pushKeys();
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    const id = setInterval(pushKeys, 60);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      clearInterval(id);
+    };
+  }, [state && state.gameId, state && state.game && state.game.soloMode]);
   const backToLobby = () => {
     if (window.confirm('Close this game and go back to the lobby?')) send('backToLobby');
   };
@@ -1065,6 +1123,37 @@ export default function ScreenApp({ code: initialCode }) {
   }
   const accent = gameTheme[state.gameId || 'lobby'];
 
+  if (g && state.gameId === 'drift') {
+    const cityId = (driftSnap && driftSnap.cityId) || g.cityId || 'kolkata';
+    return (
+      <div className="screen-root drift-root" style={{ '--accent': accent }}>
+        <div className="stage-wrap">
+          <DriftStage
+            cityId={cityId}
+            snapshot={driftSnap}
+            initialCars={g.cars || []}
+            effects={driftEffects}
+            setEffects={setDriftEffects}
+            onMetrics={setDriftMetrics}
+            onCityChange={(nextCity) => gameAction('setCity', { cityId: nextCity })}
+          />
+        </div>
+        <DriftHud
+          g={g}
+          snapshot={driftSnap}
+          effects={driftEffects}
+          setEffects={setDriftEffects}
+          metrics={driftMetrics}
+          gameAction={gameAction}
+          backToLobby={() => {
+            if (window.confirm('Close this race and go back to the lobby?')) send('backToLobby');
+          }}
+        />
+        {toast && <div className="toast">{toast}</div>}
+      </div>
+    );
+  }
+
   return (
     <div className="screen-root" style={{ '--accent': accent }}>
       <div className={'stage-wrap' + (state.gameId === 'impostor' && g ? ' horror' : '')}>
@@ -1090,7 +1179,7 @@ export default function ScreenApp({ code: initialCode }) {
           </div>
         )}
         <TopBar state={state} onLobby={backToLobby} musicOn={musicOn} onToggleMusic={() => setMusicOn((v) => !v)} />
-        {!g && <LobbyLeft state={state} selected={selected} setSelected={setSelected} onStart={startGame} />}
+        {!g && <LobbyLeft state={state} selected={selected} setSelected={setSelected} onStart={startGame} onStartDriftSolo={startDriftSolo} />}
         {!g && <PlayerList players={players} />}
         {g && <GameHud state={state} remaining={remaining} />}
         {g && state.gameId === 'impostor' && <Scoreboard players={players} />}

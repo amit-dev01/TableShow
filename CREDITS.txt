@@ -1,0 +1,23 @@
+# TableShow / Nightline Drift — Asset Credits & Licenses
+
+All Nightline Drift assets created in this build are original procedural exports generated locally via Blender 5.3 scripts or Python/NumPy/Pillow scripts, released as CC0-equivalent (no external copyrighted models, textures, or real brand logos).
+
+## 3D Models (Blender 5.3 — `scripts/blender/`)
+- `client/public/models/drift/drift-car.glb` — Original script (`scripts/blender/build_drift_car.py`), License: CC0 / Project original
+- `client/public/models/drift/street-props.glb` — Original script (`scripts/blender/build_street_assets.py`), License: CC0 / Project original
+- `client/public/models/drift/building-kolkata.glb` — Original script (`scripts/blender/build_street_assets.py`), License: CC0 / Project original
+- `client/public/models/drift/building-tokyo.glb` — Original script (`scripts/blender/build_street_assets.py`), License: CC0 / Project original
+- `client/public/models/drift/building-london.glb` — Original script (`scripts/blender/build_street_assets.py`), License: CC0 / Project original
+
+## PBR Texture Sets, Decals & Signage (`scripts/generate_pbr_textures.py`)
+- `client/public/textures/drift/kolkata_road_*.png` — Original procedural asphalt PBR set, CC0
+- `client/public/textures/drift/tokyo_road_*.png` — Original procedural dark asphalt PBR set, CC0
+- `client/public/textures/drift/london_cobble_*.png` — Original procedural granite cobblestone PBR set, CC0
+- `client/public/textures/drift/kolkata_wall_*.png`, `tokyo_wall_*.png`, `london_wall_*.png` — Original procedural plaster/brick PBR sets, CC0
+- `client/public/textures/drift/sidewalk_*.png`, `puddle_noise.png`, `decal_atlas.png` — Original procedural maps, CC0
+- `client/public/textures/drift/sign_*.png` — Original invented shop signage (no real trademarks), CC0
+
+## Existing Repo Assets (Pre-existing)
+- `client/public/env/night.hdr` — Pre-existing TableShow HDRI environment map
+- `client/public/audio/mystery-loop.mp3` — Pre-existing TableShow audio loop
+- `client/public/models/candelabra.glb`, `monster.glb`, `spellbook.glb` — Pre-existing TableShow props

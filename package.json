@@ -6,7 +6,8 @@
   "scripts": {
     "dev:server": "node server/index.js",
     "dev:client": "vite",
-    "build": "vite build",
+    "build:cybercity": "npm --prefix cybercity install && npm --prefix cybercity run build -- --config vite.tableshow.config.mjs",
+    "build": "vite build && npm run build:cybercity",
     "start": "node server/index.js",
     "smoke": "node scripts/smoke.mjs"
   },
