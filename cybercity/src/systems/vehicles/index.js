@@ -100,22 +100,28 @@ export default {
       this.kin.push({ b, c, type: null });
     }
 
-    this.driven = null; this.loose = [];
+    this.drivenBySlot = new Map();
+    this.passengers = new Map();
+    this._prevReset = new Map();
+    this.loose = [];
     this.allGround = [...this.parked, ...this.traffic.cars];
     this.all = [...this.allGround, ...this.sky.cars];
     const self = this;
     ctx.api.vehicles = {
       handlesInput: true,
-      get activeCar() { return self.driven ? self.driven.car : null; },
+      get activeCar() { return self.getActiveCar(); },
+      get drivenCount() { return self.drivenBySlot.size; },
       get traffic() { return self.traffic.cars; },
       get cars() { return self.allGround; },
       get flying() { return self.sky.cars; },
       get hero() { return self.hero; },
-      nearestCar: (pos) => self.nearestCar(pos),
-      enter: (car) => self.enter(car),
-      exit: () => self.exit(),
-      updateChaseCamera: (camera, dt) => self.driven?.chase(camera, dt, ctx.input.mouse),
-      resetCar: () => self.driven?.reset(),
+      nearestCar: (pos, slot) => self.nearestCar(pos, slot),
+      enter: (car, slot = 0) => self.enter(car, slot),
+      exit: (slot = 0) => self.exit(slot),
+      carOf: (slot = 0) => self.carOf(slot),
+      isDrivenByOther: (car, slot = 0) => self.isDrivenByOther(car, slot),
+      updateChaseCamera: (camera, dt, slot = 0) => (self.drivenBySlot.get(slot) || self.drivenBySlot.values().next().value)?.chase(camera, dt, ctx.input.mouse),
+      resetCar: (slot = 0) => self.drivenBySlot.get(slot)?.reset(),
     };
     console.log(`[vehicles] ${this.parked.length} parked, ${this.traffic.cars.length} traffic, ${this.sky.cars.length} flying, init ${(performance.now() - t0).toFixed(0)}ms`);
   },
@@ -144,20 +150,45 @@ export default {
     car.fixedBody = b;
   },
 
-  nearestCar(pos) {
+  getActiveCar() {
+    return this.drivenBySlot.get(0)?.car || this.drivenBySlot.values().next().value?.car || null;
+  },
+
+  isDrivenByOther(car, slot = 0) {
+    for (const [s, d] of this.drivenBySlot) {
+      if (s !== slot && d.car === car) return true;
+    }
+    return false;
+  },
+
+  carOf(slot = 0) {
+    const d = this.drivenBySlot.get(slot);
+    if (d) return { car: d.car, role: 'driver', speed: Math.abs(d.speed), reverse: !!d.reverse };
+    const pCar = this.passengers.get(slot);
+    if (pCar) return { car: pCar, role: 'passenger', speed: Math.abs(pCar.speed || 0), reverse: !!pCar.reverse };
+    return null;
+  },
+
+  nearestCar(pos, slot = undefined) {
     let best = null, bd = Infinity;
+    const selfCar = slot !== undefined ? this.drivenBySlot.get(slot)?.car : (!this.ctx.coop ? this.drivenBySlot.get(0)?.car : null);
     const cands = this.parked.concat(this.loose.map((d) => d.car));
     for (const c of cands) {
-      if (c.kind === 'driven' && c === this.driven?.car) continue;
+      if (selfCar && c === selfCar) continue;
       const d = c.pos.distanceToSquared(pos);
       if (d < bd) { bd = d; best = c; }
     }
     return best;
   },
 
-  enter(car) {
+  enter(car, slot = 0) {
     if (!car || !this.models[car.type] || car.type === 'av') throw new Error('not drivable');
-    if (this.driven) this.exit();
+    if (this.isDrivenByOther(car, slot)) {
+      if (this.drivenBySlot.has(slot) || this.passengers.has(slot)) this.exit(slot);
+      this.passengers.set(slot, car);
+      return { car, role: 'passenger' };
+    }
+    if (this.drivenBySlot.has(slot) || this.passengers.has(slot)) this.exit(slot);
     const { world } = this.ctx.physics;
     let d = this.loose.find((x) => x.car === car);
     if (d) this.loose.splice(this.loose.indexOf(d), 1);
@@ -168,37 +199,73 @@ export default {
     car.kind = 'driven';
     car.solo = true;
     car.light.set(1, 1, 0);
-    this.driven = d;
-    return car;
+    this.drivenBySlot.set(slot, d);
+    return { car, role: 'driver' };
   },
 
-  exit() {
-    const d = this.driven;
+  exit(slot = 0) {
+    if (this.passengers.has(slot)) {
+      const car = this.passengers.get(slot);
+      this.passengers.delete(slot);
+      return { car, role: 'passenger' };
+    }
+    const d = this.drivenBySlot.get(slot);
     if (!d) return undefined;
-    this.driven = null;
+    this.drivenBySlot.delete(slot);
     d.car.kind = 'parked';
     d.car.light.set(0, 0.25, 0);
-    this.loose.push(d);
-    return undefined;
+    if (!this.loose.includes(d)) this.loose.push(d);
+    return { car: d.car, role: 'driver' };
   },
 
   update(dt, t, ctx) {
     if (!this.fleet) return;
     const paused = ctx.paused;
     const sdt = paused ? 0 : dt;
-    // driven car
-    if (this.driven) {
-      const i = ctx.input;
-      const playing = !paused && (ctx.api.player?.state ?? 'playing') === 'playing';
-      const inp = playing ? {
-        throttle: (i.down('KeyW') || i.down('ArrowUp') ? 1 : 0) - (i.down('KeyS') || i.down('ArrowDown') ? 1 : 0),
-        steer: (i.down('KeyD') || i.down('ArrowRight') ? 1 : 0) - (i.down('KeyA') || i.down('ArrowLeft') ? 1 : 0),
-        handbrake: i.down('Space'), boost: i.down('ShiftLeft') || i.down('ShiftRight'),
-      } : { throttle: 0, steer: 0, handbrake: true, boost: false };
-      if (playing && i.justPressed('KeyR')) this.driven.reset();
-      this.driven.step(dt, inp);
+    // driven cars (solo uses keyboard; co-op uses ctx.coopInputs[slot] + passenger boost)
+    const drivenCars = this._drivenCars || (this._drivenCars = new Set());
+    drivenCars.clear();
+    const playing = !paused && (ctx.api.player?.state ?? 'playing') === 'playing';
+    for (const [slot, d] of this.drivenBySlot) {
+      drivenCars.add(d.car);
+      if (ctx.coopInputs) {
+        const ci = ctx.coopInputs[slot];
+        if (playing && ci) {
+          let pBoost = false;
+          for (const [pSlot, pCar] of this.passengers) {
+            if (pCar === d.car && ctx.coopInputs[pSlot]?.boost) { pBoost = true; break; }
+          }
+          const brk = typeof ci.brake === 'number' ? ci.brake : (ci.brake ? 1 : 0);
+          const rawThrottle = brk > 0 ? -brk : (ci.throttle ?? 0);
+          const inp = {
+            throttle: Math.max(-1, Math.min(1, rawThrottle)),
+            steer: Math.max(-1, Math.min(1, ci.steer ?? 0)),
+            handbrake: !!ci.drift,
+            boost: !!ci.boost || pBoost,
+          };
+          const rst = !!ci.reset;
+          if (rst && !this._prevReset.get(slot)) d.reset();
+          this._prevReset.set(slot, rst);
+          d.step(dt, inp);
+        } else {
+          this._prevReset.set(slot, !!ci?.reset);
+          d.step(dt, { throttle: 0, steer: 0, handbrake: true, boost: false });
+        }
+      } else {
+        const i = ctx.input;
+        const inp = playing ? {
+          throttle: (i.down('KeyW') || i.down('ArrowUp') ? 1 : 0) - (i.down('KeyS') || i.down('ArrowDown') ? 1 : 0),
+          steer: (i.down('KeyD') || i.down('ArrowRight') ? 1 : 0) - (i.down('KeyA') || i.down('ArrowLeft') ? 1 : 0),
+          handbrake: i.down('Space'), boost: i.down('ShiftLeft') || i.down('ShiftRight'),
+        } : { throttle: 0, steer: 0, handbrake: true, boost: false };
+        if (playing && i.justPressed('KeyR')) d.reset();
+        d.step(dt, inp);
+      }
     }
-    for (const d of this.loose) d.step(dt, { throttle: 0, steer: 0, handbrake: true, boost: false });
+    for (const d of this.loose) {
+      if (drivenCars.has(d.car)) continue;
+      d.step(dt, { throttle: 0, steer: 0, handbrake: true, boost: false });
+    }
     // hero car (shot mode): deterministic slow roll up the avenue, tail bar glowing
     if (this.hero.kind === 'hero') {
       const v = 2.2;
@@ -209,15 +276,19 @@ export default {
     // traffic + sky
     const obstacles = this._obs || (this._obs = []);
     obstacles.length = 0;
-    if (this.driven) obstacles.push(this.driven.car.pos);
-    for (const d of this.loose) obstacles.push(d.car.pos);
+    for (const d of this.drivenBySlot.values()) obstacles.push(d.car.pos);
+    for (const d of this.loose) if (!drivenCars.has(d.car)) obstacles.push(d.car.pos);
     if (this.hero.kind === 'hero') obstacles.push(this.hero.pos);
     const pp = ctx.api.player?.object?.position;
-    if (pp && ctx.api.player.mode === 'foot') obstacles.push(pp);
+    const pps = ctx.api.player?.positions;
+    if (Array.isArray(pps) && pps.length) {
+      for (const p of pps) if (p) obstacles.push(p);
+    } else if (pp && ctx.api.player.mode === 'foot') obstacles.push(pp);
     if (sdt > 0 && !this.dbgFreeze) this.traffic.update(sdt, t, obstacles);
     this.sky.update(t);
     // kinematic colliders follow the nearest traffic cars to the focus point
-    const focus = this.driven ? this.driven.car.pos : (pp || ctx.camera.position);
+    const leadCar = this.getActiveCar();
+    const focus = ctx.api.player?.focusPosition || (leadCar ? leadCar.pos : (pp || ctx.camera.position));
     const near = this._near || (this._near = []);
     near.length = 0;
     for (const c of this.traffic.cars) { c._fd = c.pos.distanceToSquared(focus); if (c._fd < 60 * 60) near.push(c); }
@@ -234,7 +305,7 @@ export default {
     const cam = ctx.camera;
     cam.updateMatrixWorld();
     const visible = this.fleet.update(this.all, cam);
-    const spotCar = this.driven ? this.driven.car : (this.hero.kind === 'hero' ? this.hero : null);
+    const spotCar = this.getActiveCar() || (this.hero.kind === 'hero' ? this.hero : null);
     this.lights.update(visible, this.allGround, this.sky.cars, cam, spotCar);
   },
 };

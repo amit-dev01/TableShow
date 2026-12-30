@@ -4,7 +4,10 @@ import Stage from './Stage.jsx';
 import DriftStage from './drift/DriftStage.jsx';
 import DriftHud from './drift/DriftHud.jsx';
 import { DEFAULT_EFFECTS } from './drift/effectsConfig.js';
+import { GAMES_CATALOG } from './catalog.js';
+import { GameArt } from './GameArt.jsx';
 import { AVATARS, fmtTime, gameTheme } from './shared.js';
+import './unified-lobby.css';
 
 function AvatarDot({ avatar, size = 36 }) {
   const a = AVATARS[(avatar || 0) % AVATARS.length];
@@ -25,6 +28,9 @@ function TopBar({ state, onLobby, musicOn, onToggleMusic }) {
         {state.game && <span className="pill accent">{state.game.name}</span>}
       </div>
       <div className="top-actions">
+        <a className="btn small ul-all-games" href="/games">
+          All Games
+        </a>
         <button className="btn small" onClick={onToggleMusic} title="Toggle background music">
           {musicOn ? '🔊' : '🔇'}
         </button>
@@ -38,15 +44,48 @@ function TopBar({ state, onLobby, musicOn, onToggleMusic }) {
   );
 }
 
-function LobbyLeft({ state, selected, setSelected, onStart, onStartDriftSolo }) {
-  const game = state.games.find((g) => g.id === selected) || state.games[0];
+function LobbyJoin({ state }) {
+  const joinUrl = state.joinUrl || '';
+  return (
+    <div className="panel left ul-join-panel">
+      <div className="ul-join-head">
+        <div className="label">ROOM CODE</div>
+        <div className="room-code ul-room-code">{state.code}</div>
+        <p className="hint">Scan with your phone camera, or open the link and type the code.</p>
+      </div>
+      <div className="ul-join-qr-wrap">
+        <div className="qr-card">{state.qr ? <img src={state.qr} alt="Join QR code" /> : <div className="qr-load">…</div>}</div>
+        <div className="join-url">{joinUrl.replace(/^https?:\/\//, '')}</div>
+      </div>
+      <div className="ul-join-foot">
+        <span className="ul-live-dot" aria-hidden="true" />
+        Free · No install · No login
+      </div>
+    </div>
+  );
+}
+
+function LobbyDock({ state, selected, setSelected, onStart, onStartDriftSolo }) {
+  const serverGames = Array.isArray(state.games) ? state.games : [];
+  const unifiedGames = GAMES_CATALOG.map((cat) => {
+    const srv = serverGames.find((g) => g.id === cat.id);
+    if (!srv) return cat;
+    return {
+      ...cat,
+      ...srv,
+      playersLabel: cat.playersLabel || `${srv.minPlayers}–${srv.maxPlayers} players`,
+      howTo: Array.isArray(srv.howTo) && srv.howTo.length ? srv.howTo : cat.howTo,
+    };
+  });
+  const game = unifiedGames.find((g) => g.id === selected) || unifiedGames[0];
+  const isNeonKaido = game && game.id === 'neonkaido';
   const connected = state.players.filter((p) => p.connected).length;
   // Nightline Drift can start right away with AI rivals and keyboard controls
   // when nobody has joined from a phone yet.
   const soloDrift = Boolean(game && game.id === 'drift' && connected === 0);
-  const canStart = game && (soloDrift || (connected >= game.minPlayers && connected <= game.maxPlayers));
+  const canStart = !isNeonKaido && game && (soloDrift || (connected >= game.minPlayers && connected <= game.maxPlayers));
   let note = '';
-  if (game && !soloDrift) {
+  if (!isNeonKaido && game && !soloDrift) {
     if (connected < game.minPlayers) {
       const need = game.minPlayers - connected;
       note = `Needs ${need} more player${need === 1 ? '' : 's'}`;
@@ -54,62 +93,102 @@ function LobbyLeft({ state, selected, setSelected, onStart, onStartDriftSolo }) 
       note = `Too many players (max ${game.maxPlayers})`;
     }
   }
+  const howToSteps = game && Array.isArray(game.howTo) ? game.howTo.slice(0, 2) : [];
+  const nkCoopHref = `/neon-kaido/?coop=1&room=${encodeURIComponent(state.code || '')}`;
 
   return (
-    <div className="panel left">
-      <div className="lobby-code">
-        <div className="label">ROOM CODE</div>
-        <div className="room-code">{state.code}</div>
-        <div className="qr-card">{state.qr ? <img src={state.qr} alt="Join QR code" /> : <div className="qr-load">…</div>}</div>
-        <div className="join-url">{state.joinUrl.replace(/^https?:\/\//, '')}</div>
-        <p className="hint">Scan with your phone camera, or open the link and type the code.</p>
+    <section className={`ul-dock tone-${game ? game.tone : 'purple'}`} aria-label="Choose a game">
+      <div className="ul-dock-head">
+        <div className="ul-dock-title">
+          <span className="ul-dock-dot" aria-hidden="true" />
+          PICK A GAME
+        </div>
+        <span className="ul-dock-count">{unifiedGames.length} games · one room code</span>
       </div>
 
-      <div className="picker">
-        <div className="label">PICK A GAME</div>
-        <button
-          className="btn primary big"
-          disabled={!canStart}
-          onClick={() => (soloDrift ? onStartDriftSolo('kolkata') : onStart(selected))}
-          style={{ position: 'sticky', top: 0, zIndex: 2, boxShadow: '0 10px 30px rgba(0,0,0,0.45)' }}
-        >
-          {canStart ? (soloDrift ? 'Start Nightline Drift (Solo vs AI)' : `Start ${game.name}`) : note || 'Pick a game'}
-        </button>
-        {selected === 'drift' && !soloDrift && (
-          <button className="btn" onClick={() => onStartDriftSolo('kolkata')}>
-            Solo Test vs AI (Keyboard)
-          </button>
-        )}
-        {state.games.map((g) => (
-          <button key={g.id} className={'game-card' + (selected === g.id ? ' on' : '')} onClick={() => setSelected(g.id)}>
-            <span className="game-ico">{g.id === 'impostor' ? '🕵️' : g.id === 'clue' ? '🧩' : g.id === 'drift' ? '🏎️' : '🔐'}</span>
-            <span className="game-meta">
-              <b>{g.name}</b>
-              <small>
-                {g.minPlayers}–{g.maxPlayers} players · {g.tagline}
-              </small>
-            </span>
-          </button>
-        ))}
-        {game && (
-          <div className="howto">
-            {game.howTo.map((h, i) => (
-              <div key={i}>
-                <span>{i + 1}</span>
-                {h}
-              </div>
-            ))}
-          </div>
-        )}
+      <div className="ul-game-row" role="listbox" aria-label="All games">
+        {unifiedGames.map((g, i) => {
+          const on = selected === g.id;
+          return (
+            <button
+              key={g.id}
+              type="button"
+              role="option"
+              aria-selected={on}
+              className={`ul-pick tone-${g.tone || 'purple'}${on ? ' on' : ''}`}
+              onClick={() => setSelected(g.id)}
+            >
+              <span className="ul-pick-art" aria-hidden="true">
+                <GameArt id={g.id} />
+                {g.id === 'neonkaido' && <span className="ul-badge ul-pick-badge">3D Co-op</span>}
+              </span>
+              <span className="ul-pick-meta">
+                <span className="ul-pick-name">
+                  <b>{g.name}</b>
+                </span>
+                <small>
+                  {g.minPlayers}{g.maxPlayers > 1 ? `–${g.maxPlayers}` : ''} player{g.maxPlayers > 1 ? 's' : ''}
+                </small>
+              </span>
+              <span className="ul-pick-num" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
+            </button>
+          );
+        })}
       </div>
-    </div>
+
+      <div className="ul-dock-foot">
+        <div className="ul-picked">
+          <div className="ul-picked-title">
+            <span className="ul-picked-name">{game ? game.name : 'Pick a game'}</span>
+            <span className="ul-picked-tag">{game ? game.tagline : ''}</span>
+          </div>
+          {howToSteps.length > 0 && (
+            <div className="ul-howto">
+              {howToSteps.map((h, i) => (
+                <div key={i}>
+                  <span>{i + 1}</span>
+                  {h}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="ul-dock-actions">
+          {isNeonKaido ? (
+            <>
+              <a className="btn primary big ul-nk-coop-btn" href={nkCoopHref}>
+                Launch 2P Co-op (Keep Room)
+              </a>
+              <a className="btn" href={game.soloHref || '/neon-kaido/'}>
+                Play Solo (Desktop)
+              </a>
+            </>
+          ) : (
+            <>
+              <button
+                className="btn primary big"
+                disabled={!canStart}
+                onClick={() => (soloDrift ? onStartDriftSolo('kolkata') : onStart(selected))}
+              >
+                {canStart ? (soloDrift ? 'Start Nightline Drift · Solo vs AI' : `Start ${game.name}`) : note || 'Pick a game'}
+              </button>
+              {selected === 'drift' && !soloDrift && (
+                <button className="btn" onClick={() => onStartDriftSolo('kolkata')}>
+                  Solo Test vs AI (Keyboard)
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 
-function PlayerList({ players, title = 'PLAYERS', max = 12 }) {
+function PlayerList({ players, title = 'PLAYERS', max = 12, className = '' }) {
   const connected = players.filter((p) => p.connected).length;
   return (
-    <div className="panel right">
+    <div className={'panel right' + (className ? ' ' + className : '')}>
       <div className="p-title">
         {title} <span>{connected} / {max}</span>
       </div>
@@ -828,7 +907,7 @@ export default function ScreenApp({ code: initialCode }) {
   const [selected, setSelected] = useState(() => {
     try {
       const requested = new URLSearchParams(window.location.search).get('game');
-      if (requested && ['impostor', 'clue', 'escape', 'drift'].includes(requested)) return requested;
+      if (requested && GAMES_CATALOG.some((g) => g.id === requested)) return requested;
     } catch {}
     return 'impostor';
   });
@@ -1193,8 +1272,17 @@ export default function ScreenApp({ code: initialCode }) {
           </div>
         )}
         <TopBar state={state} onLobby={backToLobby} musicOn={musicOn} onToggleMusic={() => setMusicOn((v) => !v)} />
-        {!g && <LobbyLeft state={state} selected={selected} setSelected={setSelected} onStart={startGame} onStartDriftSolo={startDriftSolo} />}
-        {!g && <PlayerList players={players} />}
+        {!g && <LobbyJoin state={state} />}
+        {!g && (
+          <LobbyDock
+            state={state}
+            selected={selected}
+            setSelected={setSelected}
+            onStart={startGame}
+            onStartDriftSolo={startDriftSolo}
+          />
+        )}
+        {!g && <PlayerList players={players} className="ul-players-panel" />}
         {g && <GameHud state={state} remaining={remaining} />}
         {g && state.gameId === 'impostor' && <Scoreboard players={players} />}
         {g && state.gameId === 'clue' && <ClueScoreboard game={g} players={players} />}

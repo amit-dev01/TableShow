@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import DriftPhone from './drift/DriftPhone.jsx';
+import NeonKaidoPhone from './neonkaido/NeonKaidoPhone.jsx';
+import { GAMES_CATALOG } from './catalog.js';
+import { GameArt } from './GameArt.jsx';
 import { AVATARS, fmtTime } from './shared.js';
+import './unified-lobby.css';
 
 function AvatarDot({ avatar, size = 36 }) {
   const a = AVATARS[(avatar || 0) % AVATARS.length];
@@ -591,6 +595,7 @@ export default function PlayApp({ code }) {
   const [flashMsg, setFlashMsg] = useState(null);
   const [connStatus, setConnStatus] = useState('connected');
   const [driftSnap, setDriftSnap] = useState(null);
+  const [nkState, setNkState] = useState(null);
   const [waiting, setWaiting] = useState(false);
   const [joining, setJoining] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -679,12 +684,14 @@ export default function PlayApp({ code }) {
     s.on('player:state', (st) => {
       setState(st);
       if (st.gameId !== 'drift') setDriftSnap(null);
+      if (st.gameId !== 'neonkaido') setNkState(null);
       setWaiting(false);
       setNeedJoin(false);
       if (st.game && typeof st.game.remainingMs === 'number') setDeadline(Date.now() + st.game.remainingMs);
       else setDeadline(null);
     });
     s.on('drift:snapshot', (snap) => setDriftSnap(snap));
+    s.on('nk:state', (nk) => setNkState(nk));
     const onVis = () => {
       if (document.visibilityState === 'visible' && !s.connected) s.connect();
     };
@@ -699,6 +706,11 @@ export default function PlayApp({ code }) {
   const sendDriftInput = useCallback((payload) => {
     const s = socketRef.current;
     if (s && s.connected) s.emit('drift:input', payload);
+  }, []);
+
+  const sendNkInput = useCallback((payload) => {
+    const s = socketRef.current;
+    if (s && s.connected) s.volatile.emit('nk:input', payload);
   }, []);
 
   const act = (action, extra = {}) =>
@@ -827,23 +839,58 @@ export default function PlayApp({ code }) {
         </span>
       </div>
 
-      {!g && (
-        <div className="phone-body center">
-          <div className="role-card crew">
-            <span className="label">YOU ARE IN</span>
-            <div className="big-word">{state.name}</div>
-            <p>Watch the big screen. The host will pick a game.</p>
+      {!g && state.gameId !== 'neonkaido' && (
+        <div className="phone-body phx-lobby">
+          <div className="phx-hero">
+            <div className="phx-me">
+              <AvatarDot avatar={state.avatar} size={44} />
+              <div className="phx-me-text">
+                <span className="label">YOU ARE IN</span>
+                <div className="phx-name">{state.name}</div>
+              </div>
+              <span className="phx-status">
+                <i className="ul-live-dot" aria-hidden="true" />
+                Ready
+              </span>
+            </div>
+            <p className="phx-hint">Watch the big screen. The host picks the next game for the room.</p>
           </div>
-          <div className="card center-text">
-            <div className="label">PLAYERS SO FAR</div>
-            <div className="waiting-dots">
+
+          <div className="phx-card phx-players">
+            <div className="phx-sec-head">
+              <span>IN THE ROOM</span>
+              <b>{state.players.length}</b>
+            </div>
+            <div className="phx-player-row">
               {state.players.map((p) => (
-                <span key={p.id} className="wait-pill">
+                <span key={p.id} className={'phx-player-chip' + (p.id === state.youId ? ' you' : '')}>
                   {AVATARS[p.avatar % AVATARS.length].emoji} {p.name}
                   {p.id === state.youId ? ' (you)' : ''}
                 </span>
               ))}
             </div>
+          </div>
+
+          <div className="phx-card phx-games" aria-label="All games in this room">
+            <div className="phx-sec-head">
+              <span>ALL {GAMES_CATALOG.length} GAMES</span>
+              <small>HOST PICKS ON TV</small>
+            </div>
+            <ul className="phx-game-list">
+              {GAMES_CATALOG.map((item, i) => (
+                <li key={item.id} className={`phx-game tone-${item.tone || 'purple'}`}>
+                  <span className="phx-idx" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
+                  <span className="phx-art" aria-hidden="true">
+                    <GameArt id={item.id} />
+                  </span>
+                  <span className="phx-info">
+                    <b>{item.name}</b>
+                    <small>{item.playersLabel} · {item.duration}</small>
+                  </span>
+                  <i className="phx-tone" aria-hidden="true" />
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
       )}
@@ -856,6 +903,9 @@ export default function PlayApp({ code }) {
       {g && state.gameId === 'escape' && <EscapePhone g={g} act={act} remain={remain} />}
       {g && state.gameId === 'drift' && (
         <DriftPhone g={g} snapshot={driftSnap} sendInput={sendDriftInput} avatar={state.avatar} />
+      )}
+      {state.gameId === 'neonkaido' && (
+        <NeonKaidoPhone state={state} nkState={nkState} sendInput={sendNkInput} />
       )}
 
       {flashMsg && <div className="phone-flash">{flashMsg}</div>}

@@ -184,7 +184,8 @@ export default {
     this.pop.update(dt, this.clipInfoFn);
     const heightAt = ctx.api.ground?.heightAt;
     cam.getWorldDirection(_f);
-    const cx = cam.position.x, cz = cam.position.z;
+    const focus = ctx.api.player?.focusPosition || cam.position;
+    const cx = focus.x, cz = focus.z;
     // classify
     const near = [];
     const far = [];
@@ -194,7 +195,8 @@ export default {
       ag.dist = Math.sqrt(d2);
       if (ag.dist > FAR_R) { ag.vis = false; continue; }
       // behind-camera cull (generous)
-      const fd = (dx * _f.x + dz * _f.z) / Math.max(1e-3, ag.dist * Math.hypot(_f.x, _f.z));
+      const cdx = ag.x - cam.position.x, cdz = ag.z - cam.position.z;
+      const fd = (cdx * _f.x + cdz * _f.z) / Math.max(1e-3, Math.hypot(cdx, cdz) * Math.hypot(_f.x, _f.z));
       if (ag.dist > 4 && fd < -0.25) { ag.vis = false; continue; }
       ag.vis = true;
       ag.y = (heightAt ? heightAt(ag.x, ag.z) : 0);

@@ -345,3 +345,181 @@
 @keyframes nkGlitchBar { 0%, 100% { opacity: 0; } 7% { opacity: .9; transform: translateX(-20px); } 9% { opacity: 0; } 51% { opacity: .7; transform: translateX(30px) scaleX(.6); } 52% { opacity: 0; } }
 @keyframes nkMenuIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes nkPanelIn { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+
+/* ===================== 2P CO-OP HUD & QR JOIN OVERLAY ===================== */
+#nk.nk-coop .nk-status,
+#nk.nk-coop .nk-cross,
+#nk.nk-coop .nk-stance,
+#nk.nk-coop .nk-bl,
+#nk.nk-coop .nk-speedo,
+#nk.nk-coop .nk-prompt,
+#nk.nk-coop .nk-compass,
+#nk.nk-coop .nk-heading {
+  display: none !important;
+}
+#nk.state-coop-lobby .hud { opacity: 0.25; }
+
+.nk-coop-bar {
+  position: absolute; left: 32px; top: 26px; display: flex; align-items: center; gap: 12px;
+  pointer-events: auto;
+}
+.nk-coop-qrbtn {
+  appearance: none; border: 1px solid rgba(94, 246, 255, .6); cursor: pointer;
+  background: rgba(7, 12, 20, .86); color: var(--c); padding: 9px 16px;
+  font-family: 'NK Chakra', sans-serif; font-weight: 700; font-size: 14px; letter-spacing: .14em;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .45); transition: border-color .15s, background .15s;
+}
+.nk-coop-qrbtn:hover { background: rgba(16, 30, 44, .95); border-color: var(--y); color: var(--y); }
+.nk-coop-qrbtn .code { color: var(--y); margin: 0 4px; }
+.nk-coop-qrbtn .cnt { color: var(--w); font-family: 'NK Mono', monospace; font-size: 12px; }
+.nk-coop-dist {
+  padding: 8px 12px; font-family: 'NK Mono', monospace; font-size: 12px; letter-spacing: .12em;
+  color: rgba(233, 246, 247, .85); background: rgba(7, 10, 18, .72);
+  border-left: 2px solid var(--y);
+}
+.nk-coop-dist .wh { color: var(--y); font-weight: 700; }
+
+.nk-coop-badges { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.nk-coop-badge {
+  position: absolute; left: 0; top: 0; opacity: 0; pointer-events: none;
+  padding: 2px 9px; font-family: 'NK Chakra', sans-serif; font-weight: 700; font-size: 13px; letter-spacing: .12em;
+  border-radius: 999px; will-change: transform; transition: opacity .15s;
+  display: flex; align-items: center; gap: 4px; box-shadow: 0 3px 12px rgba(0, 0, 0, .65);
+}
+.nk-coop-badge.p1 { background: #fcee0a; color: #090b10; box-shadow: 0 0 14px rgba(252, 238, 10, .65); }
+.nk-coop-badge.p2 { background: #5ef6ff; color: #061217; box-shadow: 0 0 14px rgba(94, 246, 255, .65); }
+.nk-coop-badge .horn { display: none; width: 7px; height: 7px; border-radius: 50%; background: #ff5a4e; }
+.nk-coop-badge.horn { transform-origin: bottom center; }
+.nk-coop-badge.horn .horn { display: inline-block; }
+
+.nk-coop-pills {
+  position: absolute; left: 32px; right: 32px; bottom: 26px;
+  display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none;
+}
+.nk-coop-pill {
+  width: 248px; padding: 10px 14px; background: rgba(7, 10, 18, .82); backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, .14);
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+}
+.nk-coop-pill.p1 { border-left: 3px solid #fcee0a; }
+.nk-coop-pill.p2 { border-right: 3px solid #5ef6ff; }
+.nk-coop-pill .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.nk-coop-pill .tag { font-family: 'NK Chakra', sans-serif; font-weight: 700; font-size: 16px; }
+.nk-coop-pill.p1 .tag { color: #fcee0a; }
+.nk-coop-pill.p2 .tag { color: #5ef6ff; }
+.nk-coop-pill .mode { font-family: 'NK Mono', monospace; font-size: 11px; color: var(--w); letter-spacing: .12em; }
+.nk-coop-pill .src {
+  font-family: 'NK Mono', monospace; font-size: 10px; padding: 2px 6px;
+  border: 1px solid rgba(255, 255, 255, .25); color: rgba(233, 246, 247, .75);
+}
+.nk-coop-pill.phone .src { border-color: #2ee59d; color: #2ee59d; }
+.nk-coop-pill .mid { display: flex; align-items: center; gap: 10px; }
+.nk-coop-pill .hpbar { flex: 1; height: 7px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+.nk-coop-pill .hpbar i { display: block; height: 100%; transform-origin: left; transition: transform .2s; }
+.nk-coop-pill.p1 .hpbar i { background: #fcee0a; }
+.nk-coop-pill.p2 .hpbar i { background: #5ef6ff; }
+.nk-coop-pill .spd { font-family: 'NK Chakra', sans-serif; font-weight: 700; font-size: 20px; color: var(--w); min-width: 68px; text-align: right; line-height: 1; }
+.nk-coop-pill .spd small { font-size: 10px; margin-left: 2px; color: rgba(233, 246, 247, .65); }
+.nk-coop-pill .bot { margin-top: 5px; font-family: 'NK Mono', monospace; font-size: 10px; letter-spacing: .12em; color: rgba(233, 246, 247, .72); min-height: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* QR Join Overlay on document.body (native resolution, outside #nk zoom) */
+.nk-qr-overlay, .nk-qr-overlay * { box-sizing: border-box; }
+.nk-qr-overlay {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px;
+  background: radial-gradient(ellipse at center, rgba(6, 10, 20, .62), rgba(4, 6, 12, .82));
+  backdrop-filter: blur(10px) saturate(1.1); pointer-events: auto;
+  font-family: 'NK Rajdhani', 'Rajdhani', 'Segoe UI', sans-serif;
+  transition: opacity .28s ease;
+}
+.nk-qr-overlay.hidden { opacity: 0; pointer-events: none; visibility: hidden; }
+.nk-qr-card {
+  width: min(760px, 96vw); padding: 26px 28px 24px;
+  background: linear-gradient(155deg, rgba(10, 14, 24, .95), rgba(7, 10, 18, .92));
+  border: 1px solid rgba(94, 246, 255, .38);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .68), inset 0 1px 0 rgba(255, 255, 255, .06);
+  clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 22px 100%, 0 calc(100% - 22px));
+  color: #e9f6f7;
+}
+.nk-qr-head { margin-bottom: 18px; }
+.nk-qr-kicker { font-family: 'NK Mono', monospace; font-size: 11px; letter-spacing: .26em; color: #5ef6ff; }
+.nk-qr-title { font-family: 'NK Chakra', sans-serif; font-weight: 700; font-size: 40px; line-height: 1; letter-spacing: .04em; color: #fcee0a; font-style: italic; margin-top: 4px; }
+.nk-qr-title span { color: #e9f6f7; }
+.nk-qr-sub { font-size: 16px; color: rgba(233, 246, 247, .78); margin-top: 6px; letter-spacing: .02em; }
+
+.nk-qr-body { display: grid; grid-template-columns: 230px 1fr; gap: 22px; align-items: center; }
+.nk-qr-frame {
+  width: 230px; height: 230px; background: #ffffff; border-radius: 12px; padding: 12px;
+  display: grid; place-items: center; box-shadow: 0 0 26px rgba(94, 246, 255, .2);
+}
+.nk-qr-img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.nk-qr-placeholder { font-family: 'NK Mono', monospace; font-size: 12px; letter-spacing: .16em; color: #0b1020; text-align: center; }
+
+.nk-qr-side { display: flex; flex-direction: column; gap: 14px; }
+.nk-qr-code-box {
+  padding: 12px 16px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(252, 238, 10, .35);
+}
+.nk-qr-lbl { font-family: 'NK Mono', monospace; font-size: 10px; letter-spacing: .24em; color: rgba(252, 238, 10, .85); }
+.nk-qr-code { font-family: 'NK Chakra', sans-serif; font-weight: 700; font-size: 38px; line-height: 1.05; letter-spacing: .22em; color: #fcee0a; margin-top: 2px; }
+.nk-qr-url { font-family: 'NK Mono', monospace; font-size: 11px; color: rgba(94, 246, 255, .82); margin-top: 3px; word-break: break-all; }
+
+.nk-qr-pills { display: flex; flex-direction: column; gap: 10px; }
+.nk-qr-pill {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+  background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .14);
+}
+.nk-qr-pill.p1 { border-left: 4px solid #fcee0a; }
+.nk-qr-pill.p2 { border-left: 4px solid #5ef6ff; }
+.nk-qr-pill .tag { font-family: 'NK Chakra', sans-serif; font-weight: 700; font-size: 18px; min-width: 30px; }
+.nk-qr-pill.p1 .tag { color: #fcee0a; }
+.nk-qr-pill.p2 .tag { color: #5ef6ff; }
+.nk-qr-pill .meta { flex: 1; }
+.nk-qr-pill .st { font-size: 16px; font-weight: 700; color: rgba(233, 246, 247, .75); }
+.nk-qr-pill.connected .st { color: #e9f6f7; }
+.nk-qr-pill .kb { font-family: 'NK Mono', monospace; font-size: 10px; color: rgba(233, 246, 247, .52); margin-top: 1px; letter-spacing: .06em; }
+.nk-qr-pill .dot { width: 10px; height: 10px; border-radius: 50%; background: rgba(255, 255, 255, .2); }
+.nk-qr-pill.connected .dot { background: #2ee59d; box-shadow: 0 0 10px #2ee59d; }
+
+.nk-qr-err {
+  padding: 8px 12px; font-family: 'NK Mono', monospace; font-size: 11px; letter-spacing: .06em;
+  color: #ffd166; background: rgba(255, 193, 7, .1); border: 1px solid rgba(255, 193, 7, .35);
+}
+
+.nk-qr-load { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; }
+.nk-qr-load-txt {
+  font-family: 'NK Mono', monospace; font-size: 11px; letter-spacing: .16em;
+  color: rgba(252, 238, 10, .92);
+}
+.nk-qr-load-bar { height: 4px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.nk-qr-load-bar i {
+  display: block; height: 100%; width: 0%;
+  background: linear-gradient(90deg, #fcee0a, #5ef6ff); transition: width .2s ease;
+}
+.nk-qr-load.ready .nk-qr-load-txt { color: #2ee59d; }
+.nk-qr-load.ready .nk-qr-load-bar i { background: #2ee59d; }
+
+.nk-qr-actions { display: flex; gap: 12px; align-items: center; margin-top: 14px; }
+.nk-qr-start {
+  flex: 1; height: 50px; border: 0; cursor: pointer;
+  background: #fcee0a; color: #090c12;
+  font-family: 'NK Chakra', sans-serif; font-weight: 700; font-size: 18px; letter-spacing: .16em;
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  box-shadow: 0 0 24px rgba(252, 238, 10, .35); transition: transform .12s, background .15s;
+}
+.nk-qr-start:hover { background: #fff359; transform: translateY(-1px); }
+.nk-qr-solo {
+  height: 50px; padding: 0 20px; display: grid; place-items: center; text-decoration: none;
+  border: 1px solid rgba(94, 246, 255, .45); color: #5ef6ff;
+  font-family: 'NK Chakra', sans-serif; font-weight: 700; font-size: 14px; letter-spacing: .14em;
+  transition: border-color .15s, color .15s;
+}
+.nk-qr-solo:hover { border-color: #fcee0a; color: #fcee0a; }
+
+@media (max-width: 680px) {
+  .nk-qr-body { grid-template-columns: 1fr; justify-items: center; }
+  .nk-qr-frame { width: 180px; height: 180px; }
+  .nk-qr-side { width: 100%; }
+  .nk-coop-pills { flex-direction: column; align-items: stretch; gap: 8px; }
+  .nk-coop-pill { width: auto; }
+}

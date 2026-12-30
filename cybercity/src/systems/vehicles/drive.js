@@ -66,19 +66,21 @@ export class DrivenCar {
 
   dispose() {
     const { world } = this.ctx.physics;
-    try { world.removeVehicleController(this.vc); } catch {}
-    try { world.removeRigidBody(this.body); } catch {}
+    if (this.vc) { try { world.removeVehicleController(this.vc); } catch {} this.vc = null; }
+    if (this.body) { try { world.removeRigidBody(this.body); } catch {} this.body = null; }
     this.car.susp = null;
   }
 
   // input: { throttle (-1..1), steer (-1..1, +right), handbrake bool, boost bool }
   step(dt, input) {
     const vc = this.vc, T = this.T, car = this.car;
+    if (!vc || !this.body) return;
     // read physics state (world already stepped this frame)
     const tr = this.body.translation(), rot = this.body.rotation();
     car.pos.set(tr.x, tr.y, tr.z);
     car.quat.set(rot.x, rot.y, rot.z, rot.w);
     if (car.object) { car.object.position.copy(car.pos); car.object.quaternion.copy(car.quat); car.object.updateMatrixWorld(); }
+    if (!(dt > 0)) return;
     const lv = this.body.linvel();
     const fwd = _v.set(0, 0, -1).applyQuaternion(car.quat);
     const vF = lv.x * fwd.x + lv.y * fwd.y + lv.z * fwd.z;
@@ -117,7 +119,7 @@ export class DrivenCar {
     this.body.addForce({ x: 0, y: -down, z: 0 }, true);
     const upv = _v2.set(0, 1, 0).applyQuaternion(car.quat);
     if (upv.y < 0.75) {
-      const ax = new THREE.Vector3().crossVectors(upv, UP).multiplyScalar(T.mass * 6);
+      const ax = _v.crossVectors(upv, UP).multiplyScalar(T.mass * 6);
       this.body.applyTorqueImpulse({ x: ax.x * dt, y: 0, z: ax.z * dt }, true);
     }
     vc.updateVehicle(dt);
@@ -140,6 +142,8 @@ export class DrivenCar {
     this.body.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.steer = 0; this.speed = 0; this.reverse = false;
+    this.car.speed = 0; this.car.reverse = false;
   }
 
   chase(camera, dt, mouse) {

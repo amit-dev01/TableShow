@@ -1,34 +1,21 @@
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { GAMES_CATALOG } from './catalog.js';
+import { GameArt } from './GameArt.jsx';
+import './explore-popup.css';
 
 const PartyShapes = lazy(() => import('./PartyShapes.jsx'));
 
-const GAMES = [
-  {
-    name: 'Impostor',
-    tone: 'coral',
-    players: '3–12 players',
-    text: 'One player has no word. Talk it out, blend in, and catch the trickster.',
-  },
-  {
-    name: 'One-Word Clue',
-    tone: 'yellow',
-    players: '4–8 players · 2 teams',
-    text: 'Give one clue word. Your team gets one guess. Keep it clever and quick.',
-  },
-  {
-    name: 'Escape Table',
-    tone: 'purple',
-    players: '3–4 players · 10 min',
-    text: 'Work as a team. Solve three locks together before the time runs out.',
-  },
-  {
-    name: 'NEON KAIDO',
-    tone: 'coral',
-    players: '1 player · 3D WebGPU / Desktop',
-    text: 'Open-world cyberpunk street driving and racing right in your browser.',
-    href: '/neon-kaido/',
-  },
-];
+const PARTY_IDS = new Set(['impostor', 'clue', 'escape']);
+const PARTY_GAMES = GAMES_CATALOG.filter((g) => PARTY_IDS.has(g.id));
+const POPUP_STORAGE_KEY = 'ts-explore-games-dismissed';
+
+function readDismissed() {
+  try {
+    return window.sessionStorage.getItem(POPUP_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function CheckIcon() {
   return (
@@ -61,47 +48,6 @@ function TvArt() {
       <circle cx="26" cy="140" r="6" fill="#ffc93c" />
       <circle cx="238" cy="30" r="7" fill="#ff6b5b" />
       <path d="M226 148l10 6-10 6z" fill="#ffc93c" opacity=".9" />
-    </svg>
-  );
-}
-
-function ImpostorArt() {
-  return (
-    <svg viewBox="0 0 170 100" aria-hidden="true" focusable="false">
-      <path d="M8 50C8 27 38 15 85 15s77 12 77 35c0 19-21 29-44 29-15 0-21-10-33-10s-18 10-33 10C29 79 8 69 8 50z" fill="#1f1a4f" />
-      <circle cx="58" cy="50" r="12" fill="#ffe7e2" />
-      <circle cx="112" cy="50" r="12" fill="#ffe7e2" />
-      <circle cx="60" cy="52" r="5.5" fill="#1f1a4f" />
-      <circle cx="110" cy="52" r="5.5" fill="#1f1a4f" />
-    </svg>
-  );
-}
-
-function ClueArt() {
-  return (
-    <svg viewBox="0 0 170 100" aria-hidden="true" focusable="false">
-      <rect x="10" y="14" width="92" height="56" rx="18" fill="#ffc93c" />
-      <path d="M30 68l-8 20 26-16z" fill="#ffc93c" />
-      <circle cx="38" cy="42" r="5" fill="#1f1a4f" />
-      <circle cx="56" cy="42" r="5" fill="#1f1a4f" />
-      <circle cx="74" cy="42" r="5" fill="#1f1a4f" />
-      <rect x="74" y="34" width="86" height="50" rx="16" fill="#1f1a4f" />
-      <path d="M136 82l8 14-22-12z" fill="#1f1a4f" />
-      <rect x="90" y="50" width="54" height="6" rx="3" fill="#fff3cd" />
-      <rect x="90" y="62" width="34" height="6" rx="3" fill="#fff3cd" opacity=".75" />
-    </svg>
-  );
-}
-
-function EscapeArt() {
-  return (
-    <svg viewBox="0 0 170 100" aria-hidden="true" focusable="false">
-      <path d="M65 44V32a20 20 0 0140 0v12" fill="none" stroke="#6544e8" strokeWidth="11" strokeLinecap="round" />
-      <rect x="50" y="40" width="70" height="54" rx="15" fill="#1f1a4f" />
-      <circle cx="85" cy="63" r="7" fill="#ece7ff" />
-      <rect x="81.5" y="65" width="7" height="15" rx="3.5" fill="#ece7ff" />
-      <circle cx="30" cy="30" r="6" fill="#ffc93c" />
-      <circle cx="142" cy="76" r="5" fill="#ff6b5b" />
     </svg>
   );
 }
@@ -140,31 +86,36 @@ function StepPadIcon() {
   );
 }
 
-function NeonArt() {
-  return (
-    <svg viewBox="0 0 170 100" aria-hidden="true" focusable="false">
-      <rect x="18" y="54" width="134" height="24" rx="10" fill="#1f1a4f" />
-      <path d="M40 56l16-20h58l18 20z" fill="#1f1a4f" />
-      <path d="M48 54l12-14h48l14 14z" fill="#5ef6ff" opacity=".8" />
-      <circle cx="48" cy="78" r="11" fill="#0f1224" stroke="#fcee0a" strokeWidth="4" />
-      <circle cx="122" cy="78" r="11" fill="#0f1224" stroke="#fcee0a" strokeWidth="4" />
-      <rect x="136" y="61" width="16" height="6" rx="3" fill="#ff6158" />
-      <rect x="18" y="61" width="14" height="6" rx="3" fill="#5ef6ff" />
-    </svg>
-  );
-}
-
-function GameArt({ name }) {
-  if (name === 'Impostor') return <ImpostorArt />;
-  if (name === 'One-Word Clue') return <ClueArt />;
-  if (name === 'NEON KAIDO') return <NeonArt />;
-  return <EscapeArt />;
-}
-
 export default function Landing() {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
+  const [popupDismissed, setPopupDismissed] = useState(() => readDismissed());
   const inputRef = useRef(null);
+  const popupCtaRef = useRef(null);
+
+  function dismissPopup() {
+    setPopupDismissed(true);
+    try {
+      window.sessionStorage.setItem(POPUP_STORAGE_KEY, '1');
+    } catch {
+      // sessionStorage may be blocked in strict privacy contexts
+    }
+  }
+
+  useEffect(() => {
+    if (popupDismissed) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') dismissPopup();
+    };
+    window.addEventListener('keydown', onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    if (popupCtaRef.current) popupCtaRef.current.focus();
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [popupDismissed]);
 
   function handleChange(e) {
     const raw = e.target.value.toUpperCase();
@@ -220,11 +171,17 @@ export default function Landing() {
           </span>
           TableShow
         </a>
-        <ul className="v4-chips" aria-label="Good to know">
-          <li><CheckIcon /> Free to play</li>
-          <li><CheckIcon /> No install</li>
-          <li><CheckIcon /> No login</li>
-        </ul>
+        <div className="v4-top-right">
+          <a className="v4-games-pill" href="/games">
+            <span className="v4-games-pill-dot" aria-hidden="true" />
+            Games
+          </a>
+          <ul className="v4-chips" aria-label="Good to know">
+            <li><CheckIcon /> Free to play</li>
+            <li><CheckIcon /> No install</li>
+            <li><CheckIcon /> No login</li>
+          </ul>
+        </div>
       </header>
 
       <main className="v4-main">
@@ -242,7 +199,7 @@ export default function Landing() {
           </p>
         </section>
 
-        <section className="v4-actions" aria-label="Start a game">
+        <section id="start-actions" className="v4-actions" aria-label="Start a game">
           <article className="v4-card v4-host">
             <div className="v4-host-art"><TvArt /></div>
             <span className="v4-kicker">FOR THE BIG SCREEN</span>
@@ -293,23 +250,23 @@ export default function Landing() {
         </section>
 
         <section className="v4-games" aria-labelledby="v4-games-title">
-          <div className="v4-sec-head">
-            <span className="v4-kicker">PICK A GAME</span>
-            <h2 id="v4-games-title">Four ways to play</h2>
+          <div className="v4-sec-head v4-sec-head-row">
+            <div className="v4-sec-head-text">
+              <span className="v4-kicker">PICK A GAME</span>
+              <h2 id="v4-games-title">Three ways to start the party</h2>
+            </div>
+            <a className="v4-sec-all" href="/games">
+              See all 5 games <span aria-hidden="true">→</span>
+            </a>
           </div>
           <div className="v4-game-grid">
-            {GAMES.map((g) => (
-              <article className={`v4-game tone-${g.tone}`} key={g.name}>
-                <div className="v4-game-art"><GameArt name={g.name} /></div>
+            {PARTY_GAMES.map((g) => (
+              <article className={`v4-game tone-${g.tone}`} key={g.id}>
+                <div className="v4-game-art"><GameArt id={g.id} /></div>
                 <div className="v4-game-body">
-                  <span className="v4-players">{g.players}</span>
+                  <span className="v4-players">{g.playersLabel}</span>
                   <h3>{g.name}</h3>
-                  <p>{g.text}</p>
-                  {g.href && (
-                    <a className="v4-btn v4-btn-coral" href={g.href} style={{ marginTop: 12, display: 'inline-flex' }}>
-                      Play NEON KAIDO <span aria-hidden="true">→</span>
-                    </a>
-                  )}
+                  <p>{g.description}</p>
                 </div>
               </article>
             ))}
@@ -348,6 +305,74 @@ export default function Landing() {
         <b>TableShow</b>
         <span>Free party games for the big screen and your phone.</span>
       </footer>
+
+      {!popupDismissed && (
+        <div
+          className="v4x-backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) dismissPopup();
+          }}
+        >
+          <div
+            className="v4x-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="v4x-title"
+            aria-describedby="v4x-desc"
+          >
+            <button
+              type="button"
+              className="v4x-close"
+              onClick={dismissPopup}
+              aria-label="Close games popup"
+            >
+              <span aria-hidden="true">×</span>
+            </button>
+
+            <div className="v4x-head">
+              <span className="v4x-kicker">
+                <span className="v4x-kicker-dots" aria-hidden="true"><i /><i /><i /></span>
+                5 games · 1 room code
+              </span>
+              <h2 id="v4x-title" className="v4x-title">
+                Explore the <span className="v4x-mark">games</span> first<span className="v4x-dot">.</span>
+              </h2>
+              <p id="v4x-desc" className="v4x-sub">
+                Rain-soaked 3D co-op and midnight racing, plus three party classics — all in one place.
+                Take a look, then host or join below.
+              </p>
+            </div>
+
+            <ul className="v4x-games" aria-label="All games">
+              {GAMES_CATALOG.map((g) => (
+                <li key={g.id}>
+                  <a
+                    className={`v4x-game tone-${g.tone || 'purple'}`}
+                    href="/games"
+                    aria-label={`${g.name} — ${g.playersLabel}. Open the games page.`}
+                  >
+                    <span className="v4x-art" aria-hidden="true"><GameArt id={g.id} /></span>
+                    <span className="v4x-info">
+                      <b>{g.name}</b>
+                      <small>{g.playersLabel}</small>
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+
+            <div className="v4x-actions">
+              <a ref={popupCtaRef} className="v4x-cta" href="/games">
+                Explore all 5 games <span aria-hidden="true">→</span>
+              </a>
+              <button type="button" className="v4x-ghost" onClick={dismissPopup}>
+                Skip — host or join below
+              </button>
+              <span className="v4x-note">Free · No install · No login</span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

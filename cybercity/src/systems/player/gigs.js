@@ -129,7 +129,18 @@ export class Gigs {
 
   worldPos(out = new THREE.Vector3()) { return out.copy(this.marker.position).setY(this.marker.position.y + 1.4); }
 
-  // Returns interaction prompt (e.g. elevator) or null
+  // Returns interaction prompt (e.g. elevator) or null.
+  // Supports solo (playerPos, mode) OR co-op array ([{ pos, mode }, ...]).
+  isNearLift(pos, mode) {
+    if (this.state !== 'active' || mode !== 'foot' || !pos) return false;
+    const g = this.current;
+    if (!g.elevator) return false;
+    const m = this.marker.position;
+    const d2 = Math.hypot(pos.x - m.x, pos.z - m.z);
+    const dy = pos.y - m.y;
+    return d2 < 34 && dy < -6;
+  }
+
   update(dt, t, playerPos, mode) {
     if (!this.surfaceResolved) { this.marker.position.y = this.surfaceY(this.current); this.surfaceResolved = true; }
     const dCam = this.ctx.camera.position.distanceTo(this.marker.position);
@@ -144,12 +155,20 @@ export class Gigs {
     }
     const g = this.current;
     const m = this.marker.position;
-    const dx = playerPos.x - m.x, dz = playerPos.z - m.z;
-    const d2 = Math.hypot(dx, dz);
-    const dy = playerPos.y - m.y;
-    if (mode === 'foot' && d2 < g.radius && Math.abs(dy) < 2.6) { this.complete(); return null; }
-    if (g.elevator && mode === 'foot' && d2 < 34 && dy < -6) return { key: 'F', text: 'TAKE SERVICE LIFT', action: 'elevator', target: [m.x, m.y, m.z] };
-    return null;
+    const actors = Array.isArray(playerPos) ? playerPos : [{ pos: playerPos, mode }];
+    let liftPrompt = null;
+    for (let i = 0; i < actors.length; i++) {
+      const a = actors[i];
+      if (!a || !a.pos) continue;
+      const dx = a.pos.x - m.x, dz = a.pos.z - m.z;
+      const d2 = Math.hypot(dx, dz);
+      const dy = a.pos.y - m.y;
+      if (a.mode === 'foot' && d2 < g.radius && Math.abs(dy) < 2.6) { this.complete(); return null; }
+      if (!liftPrompt && g.elevator && a.mode === 'foot' && d2 < 34 && dy < -6) {
+        liftPrompt = { key: 'F', text: 'TAKE SERVICE LIFT', action: 'elevator', target: [m.x, m.y, m.z], slot: i };
+      }
+    }
+    return liftPrompt;
   }
 
   complete() {

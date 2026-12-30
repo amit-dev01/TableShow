@@ -129,6 +129,56 @@ export class HUD {
 
     this.glitch = el('div', 'nk-glitchbar'); hud.appendChild(this.glitch);
 
+    // --- co-op overlays (only shown when #nk has .nk-coop)
+    this.coopBar = null;
+    this.coopBadges = [];
+    this.coopPills = [];
+    this.coopWarp = null;
+    if (ctx.coop) {
+      root.classList.add('nk-coop');
+      const bar = el('div', 'nk-coop-bar hud-fade', `
+        <button type="button" class="nk-coop-qrbtn">QR // <span class="code">-----</span> <span class="cnt">0/2</span></button>
+        <div class="nk-coop-dist"><span class="d">0M</span><span class="wh" style="display:none"> · WARP READY</span></div>
+      `);
+      bar.querySelector('.nk-coop-qrbtn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        ctx.net?.toggleOverlay?.();
+      });
+      hud.appendChild(bar);
+      this.coopBar = bar;
+      this.coopQrCode = bar.querySelector('.code');
+      this.coopQrCnt = bar.querySelector('.cnt');
+      this.coopDistVal = bar.querySelector('.d');
+      this.coopWarp = bar.querySelector('.wh');
+
+      const layer = el('div', 'nk-coop-badges hud-fade');
+      for (let i = 0; i < 2; i++) {
+        const b = el('div', `nk-coop-badge p${i + 1}`, `<span>P${i + 1}</span><i class="horn"></i>`);
+        layer.appendChild(b);
+        this.coopBadges.push(b);
+      }
+      hud.appendChild(layer);
+
+      const pills = el('div', 'nk-coop-pills hud-fade');
+      for (let i = 0; i < 2; i++) {
+        const p = el('div', `nk-coop-pill p${i + 1}`, `
+          <div class="top"><span class="tag">P${i + 1}</span><span class="mode">ON FOOT</span><span class="src">KB</span></div>
+          <div class="mid"><div class="hpbar"><i></i></div><span class="spd">0<small>KM/H</small></span></div>
+          <div class="bot"></div>
+        `);
+        pills.appendChild(p);
+        this.coopPills.push({
+          el: p,
+          mode: p.querySelector('.mode'),
+          src: p.querySelector('.src'),
+          hp: p.querySelector('.hpbar i'),
+          spd: p.querySelector('.spd'),
+          bot: p.querySelector('.bot'),
+        });
+      }
+      hud.appendChild(pills);
+    }
+
     this._last = {};
     this.clock = 23 * 60 + 47;
     this.fpsAcc = 0; this.fpsN = 0;
@@ -275,6 +325,44 @@ export class HUD {
       const gear = st.carReverse ? 'R' : kmh < 2 ? 'N' : String(Math.min(6, 1 + Math.floor(kmh / 38)));
       this.set('gear', this.speedGear, `${gear}<small>GEAR</small>`, 'innerHTML');
       this.set('carname', this.speedCar, st.carName || 'VEHICLE');
+    }
+
+    // co-op HUD overlay
+    if (st.coop && this.coopBar) {
+      const c = st.coop;
+      this.set('cqcode', this.coopQrCode, c.roomCode || (c.offline ? 'LOCAL' : '-----'));
+      this.set('cqcnt', this.coopQrCnt, `${c.connectedCount || 0}/2`);
+      const sep = Math.round(c.partnerDist || 0);
+      this.set('cdist', this.coopDistVal, `${sep}M APART`);
+      this.coopWarp.style.display = sep > 38 ? 'inline' : 'none';
+
+      const b0 = c.players?.[0]?.badge;
+      const b1 = c.players?.[1]?.badge;
+      const overlap = !!(b0?.visible && b1?.visible && Math.abs((b0.x - b1.x) / this.zoom) < 38 && Math.abs((b0.y - b1.y) / this.zoom) < 26);
+
+      for (let i = 0; i < 2; i++) {
+        const pl = c.players?.[i];
+        const b = this.coopBadges[i];
+        if (pl?.badge && b) {
+          const nudgeX = overlap ? (i === 0 ? -22 : 22) : 0;
+          b.style.opacity = pl.badge.visible ? '1' : '0';
+          b.style.transform = `translate(${pl.badge.x / this.zoom + nudgeX}px, ${pl.badge.y / this.zoom}px) translate(-50%, -100%)`;
+          b.classList.toggle('horn', !!pl.horn);
+        } else if (b) {
+          b.style.opacity = '0';
+        }
+        const pill = this.coopPills[i];
+        if (pl && pill) {
+          const modeLabel = pl.mode === 'car' ? 'DRIVING' : pl.mode === 'passenger' ? 'SHOTGUN' : 'ON FOOT';
+          this.set(`cm${i}`, pill.mode, modeLabel);
+          this.set(`cs${i}`, pill.src, pl.phone ? 'PHONE' : (i === 0 ? 'WASD' : 'IJKL'));
+          pill.el.classList.toggle('phone', !!pl.phone);
+          pill.hp.style.transform = `scaleX(${Math.max(0, Math.min(1, (pl.hp ?? 100) / 100))})`;
+          this.set(`ck${i}`, pill.spd, `${Math.round(pl.speed || 0)}<small>KM/H</small>`, 'innerHTML');
+          const sub = pl.carName || (pl.nearLift ? 'LIFT READY [F/U]' : pl.nearCar ? 'CAR NEARBY [F/U]' : (pl.name || ''));
+          this.set(`cb${i}`, pill.bot, sub);
+        }
+      }
     }
   }
 

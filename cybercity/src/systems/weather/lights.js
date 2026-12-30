@@ -27,7 +27,7 @@ export class LightGather {
 
   update(t) {
     if (t >= this.nextScan) { this.scan(); this.nextScan = t + 2.0; }
-    const cam = this.ctx.camera.position;
+    const cam = this.ctx.api?.player?.focusPosition || this.ctx.camera.position;
     const scored = [];
     for (const l of this.lights) {
       if (!l.visible) continue;

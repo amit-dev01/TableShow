@@ -29,6 +29,7 @@ if (fs.existsSync(ENV_PATH)) {
 const DIST = path.join(__dirname, '..', 'dist');
 const CYBERCITY_DIST = path.join(__dirname, '..', 'cybercity', 'dist');
 const CYBERCITY_ASSETS = path.join(__dirname, '..', 'cybercity', 'assets');
+const CYBERCITY_SW = path.join(__dirname, '..', 'cybercity', 'nk-sw.js');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1');
 const MAX_PLAYERS = 12;
@@ -134,12 +135,13 @@ function publicPlayers(room) {
 
 function screenView(room) {
   const g = games.byId[room.gameId];
+  const isNk = room.gameId === 'neonkaido';
   const view = {
     code: room.code,
     joinUrl: room.joinUrl || '',
     qr: room.qr || null,
     players: publicPlayers(room),
-    gameId: g ? g.id : null,
+    gameId: g ? g.id : isNk ? 'neonkaido' : null,
     games: games.list.map((x) => ({
       id: x.id,
       name: x.name,
@@ -148,7 +150,9 @@ function screenView(room) {
       minPlayers: x.minPlayers,
       maxPlayers: x.maxPlayers,
     })),
-    game: null,
+    game: isNk
+      ? { id: 'neonkaido', name: 'NEON KAIDO', ...(room.state || { phase: 'lobby', maxPlayers: 2 }) }
+      : null,
   };
   if (g && room.state) {
     view.game = { ...g.screenView(room), id: g.id, name: g.name };
@@ -158,14 +162,17 @@ function screenView(room) {
 
 function playerView(room, player) {
   const g = games.byId[room.gameId];
+  const isNk = room.gameId === 'neonkaido';
   const view = {
     code: room.code,
     youId: player.id,
     name: player.name,
     avatar: player.avatar,
     players: publicPlayers(room),
-    gameId: g ? g.id : null,
-    game: null,
+    gameId: g ? g.id : isNk ? 'neonkaido' : null,
+    game: isNk
+      ? { id: 'neonkaido', name: 'NEON KAIDO', ...(room.state || { phase: 'lobby', maxPlayers: 2 }) }
+      : null,
   };
   if (g && room.state) {
     view.game = { ...g.playerView(room, player.id), id: g.id, name: g.name };
@@ -179,19 +186,53 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 app.use(express.static(DIST));
-// Serve NEON KAIDO (Desktop/cybercity) verbatim without modifying any game files or assets.
-if (fs.existsSync(CYBERCITY_DIST)) {
-  app.use('/neon-kaido', express.static(CYBERCITY_DIST));
-}
+// Serve NEON KAIDO (local cybercity/ copy) with long-term caching on hashed assets and media.
+app.get('/neon-kaido/nk-sw.js', (req, res) => {
+  if (!fs.existsSync(CYBERCITY_SW)) return res.status(404).end();
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Content-Type', 'application/javascript');
+  return res.sendFile(CYBERCITY_SW);
+});
 if (fs.existsSync(CYBERCITY_ASSETS)) {
-  app.use('/models', express.static(path.join(CYBERCITY_ASSETS, 'models')));
-  app.use('/textures', express.static(path.join(CYBERCITY_ASSETS, 'textures')));
+  const nkModels = express.static(path.join(CYBERCITY_ASSETS, 'models'), { maxAge: '30d' });
+  const nkTextures = express.static(path.join(CYBERCITY_ASSETS, 'textures'), { maxAge: '30d' });
+  app.use('/neon-kaido/models', nkModels);
+  app.use('/neon-kaido/textures', nkTextures);
+  app.use('/models', nkModels);
+  app.use('/textures', nkTextures);
+}
+if (fs.existsSync(CYBERCITY_DIST)) {
+  app.use(
+    '/neon-kaido/assets',
+    express.static(path.join(CYBERCITY_DIST, 'assets'), {
+      maxAge: '1y',
+      immutable: true,
+    })
+  );
+  app.use(
+    '/neon-kaido',
+    express.static(CYBERCITY_DIST, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    })
+  );
 }
 app.get('/healthz', (req, res) => res.json({ ok: true, rooms: rooms.size }));
 app.use((req, res, next) => {
   if (req.method !== 'GET') return next();
   const p = req.path;
-  if (p === '/screen' || p.startsWith('/screen/') || p === '/play' || p.startsWith('/play/')) {
+  if (
+    p === '/screen' ||
+    p.startsWith('/screen/') ||
+    p === '/play' ||
+    p.startsWith('/play/') ||
+    p === '/games' ||
+    p.startsWith('/games/')
+  ) {
     return res.sendFile(path.join(DIST, 'index.html'));
   }
   return next();
@@ -307,7 +348,13 @@ io.on('connection', (socket) => {
     }
 
     // New player.
-    if (room.gameId) return reply({ ok: false, error: 'A game is running. Wait for the next lobby.' });
+    if (room.gameId === 'neonkaido') {
+      if (room.players.length >= 2) {
+        return reply({ ok: false, error: 'NEON KAIDO 2P Co-op is full (2/2).' });
+      }
+    } else if (room.gameId) {
+      return reply({ ok: false, error: 'A game is running. Wait for the next lobby.' });
+    }
     if (room.players.length >= MAX_PLAYERS) return reply({ ok: false, error: 'This room is full.' });
     const raw = String((payload && payload.name) || '').replace(/\s+/g, ' ').trim().slice(0, 14);
     if (!raw) return reply({ ok: false, error: 'Type your name first.' });
@@ -389,6 +436,13 @@ io.on('connection', (socket) => {
           return reply({ ok: true });
         }
 
+        if (data.type === 'startNeonKaido') {
+          room.gameId = 'neonkaido';
+          room.state = { phase: 'lobby', maxPlayers: 2 };
+          pushRoom(room);
+          return reply({ ok: true });
+        }
+
         if (data.type === 'startDriftSolo') {
           const g = games.byId.drift;
           if (!g) return reply({ ok: false, error: 'Drift game unavailable.' });
@@ -440,6 +494,43 @@ io.on('connection', (socket) => {
     } else if (socket.data.role === 'screen' && room.state.soloMode) {
       g.setInput(room, 'host', payload);
       touch(room);
+    }
+  });
+
+  // Lightweight volatile relay for NEON KAIDO 2P phone co-op (zero physics on server).
+  socket.on('nk:input', (payload) => {
+    const room = getRoom(socket.data.code);
+    if (!room || room.gameId !== 'neonkaido' || socket.data.role !== 'player') return;
+    const slot = room.players.findIndex((p) => p.id === socket.data.playerId);
+    if (slot < 0 || slot > 1) return;
+    touch(room);
+    if (!room.screenId) return;
+    const screen = io.sockets.sockets.get(room.screenId);
+    if (!screen) return;
+    const data = payload && typeof payload === 'object' ? payload : {};
+    screen.volatile.emit('nk:input', { ...data, slot });
+  });
+
+  socket.on('nk:state', (payload) => {
+    const room = getRoom(socket.data.code);
+    if (!room || room.gameId !== 'neonkaido' || socket.data.role !== 'screen') return;
+    if (room.screenId !== socket.id) return;
+    const data = payload && typeof payload === 'object' ? payload : {};
+    touch(room);
+    const playersArr = Array.isArray(data.players) ? data.players : [];
+    for (let i = 0; i < 2; i++) {
+      const p = room.players[i];
+      if (!p || !p.socketId) continue;
+      const s = io.sockets.sockets.get(p.socketId);
+      if (!s) continue;
+      s.volatile.emit('nk:state', {
+        slot: i,
+        phase: data.phase,
+        gig: data.gig || null,
+        zone: data.zone || null,
+        partnerDist: data.partnerDist || 0,
+        me: playersArr[i] || null,
+      });
     }
   });
 

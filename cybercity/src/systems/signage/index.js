@@ -15,6 +15,7 @@ import { buildStreet } from './street.js';
 import { buildFeatured } from './featured.js';
 
 const state = {};
+const _poolCam = { position: null, quaternion: null };
 
 export default {
   async init(ctx) {
@@ -64,7 +65,9 @@ export default {
     uTime.value = t;
     const w = ctx.weather?.wind;
     uWind.value = w ? Math.min(2, Math.hypot(w.x, w.y)) : 0.6;
-    state.pool?.update(ctx.camera, t);
+    const focusPos = ctx.api.player?.focusPosition;
+    if (focusPos) { _poolCam.position = focusPos; _poolCam.quaternion = ctx.camera.quaternion; }
+    state.pool?.update(focusPos ? _poolCam : ctx.camera, t);
     state.street?.update?.(dt, t, ctx);
     state.billboards?.update?.(dt, t, ctx);
     state.lanterns?.update?.(dt, t, ctx);

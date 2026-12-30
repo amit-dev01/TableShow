@@ -16,6 +16,7 @@ export class Engine {
     this.shot = qs.get('shot');
     this.shotFrames = parseInt(qs.get('frames') || '90', 10);
     this.quality = qs.get('q') || 'ultra';
+    this.coop = !this.shot && (qs.has('coop') || qs.has('room'));
   }
 
   async init(systems, onProgress = () => {}) {
@@ -61,7 +62,19 @@ export class Engine {
       // Systems can expose APIs here by name, e.g. ctx.api.vehicles.spawnTraffic()
       api: {},
       postfx: null,
+      coop: false,
+      coopInputs: null,
+      net: null,
     };
+
+    if (this.coop) {
+      renderer.domElement.requestPointerLock = () => {};
+      const { CoopNet, defaultInput } = await import('./net.js');
+      this.ctx.coop = true;
+      this.ctx.coopInputs = [defaultInput(), defaultInput()];
+      this.ctx.net = new CoopNet(this.ctx);
+      await this.ctx.net.connect({ timeoutMs: 2500 });
+    }
 
     this.postfx = new PostFX(renderer, scene, camera, this.ctx);
     this.ctx.postfx = this.postfx;
