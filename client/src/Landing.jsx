@@ -1,21 +1,8 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import { GAMES_CATALOG } from './catalog.js';
 import { GameArt } from './GameArt.jsx';
-import './explore-popup.css';
 
 const PartyShapes = lazy(() => import('./PartyShapes.jsx'));
-
-const PARTY_IDS = new Set(['impostor', 'clue', 'escape']);
-const PARTY_GAMES = GAMES_CATALOG.filter((g) => PARTY_IDS.has(g.id));
-const POPUP_STORAGE_KEY = 'ts-explore-games-dismissed';
-
-function readDismissed() {
-  try {
-    return window.sessionStorage.getItem(POPUP_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
 
 function CheckIcon() {
   return (
@@ -89,33 +76,7 @@ function StepPadIcon() {
 export default function Landing() {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
-  const [popupDismissed, setPopupDismissed] = useState(() => readDismissed());
   const inputRef = useRef(null);
-  const popupCtaRef = useRef(null);
-
-  function dismissPopup() {
-    setPopupDismissed(true);
-    try {
-      window.sessionStorage.setItem(POPUP_STORAGE_KEY, '1');
-    } catch {
-      // sessionStorage may be blocked in strict privacy contexts
-    }
-  }
-
-  useEffect(() => {
-    if (popupDismissed) return;
-    const onKey = (e) => {
-      if (e.key === 'Escape') dismissPopup();
-    };
-    window.addEventListener('keydown', onKey);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    if (popupCtaRef.current) popupCtaRef.current.focus();
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [popupDismissed]);
 
   function handleChange(e) {
     const raw = e.target.value.toUpperCase();
@@ -253,22 +214,28 @@ export default function Landing() {
           <div className="v4-sec-head v4-sec-head-row">
             <div className="v4-sec-head-text">
               <span className="v4-kicker">PICK A GAME</span>
-              <h2 id="v4-games-title">Three ways to start the party</h2>
+              <h2 id="v4-games-title">Five games, one room code</h2>
             </div>
             <a className="v4-sec-all" href="/games">
-              See all 5 games <span aria-hidden="true">→</span>
+              Open games hub <span aria-hidden="true">→</span>
             </a>
           </div>
           <div className="v4-game-grid">
-            {PARTY_GAMES.map((g) => (
-              <article className={`v4-game tone-${g.tone}`} key={g.id}>
+            {GAMES_CATALOG.map((g) => (
+              <a
+                className={`v4-game tone-${g.tone}`}
+                key={g.id}
+                href={g.launchHref}
+                aria-label={`${g.name} — ${g.playersLabel}. Host this game.`}
+              >
                 <div className="v4-game-art"><GameArt id={g.id} /></div>
                 <div className="v4-game-body">
                   <span className="v4-players">{g.playersLabel}</span>
                   <h3>{g.name}</h3>
                   <p>{g.description}</p>
+                  <span className="v4-game-cta">Play now <span aria-hidden="true">→</span></span>
                 </div>
-              </article>
+              </a>
             ))}
           </div>
         </section>
@@ -295,7 +262,7 @@ export default function Landing() {
               <span className="v4-step-num" aria-hidden="true">3</span>
               <div className="v4-step-art step-yellow"><StepPadIcon /></div>
               <h3>Pick a game and play</h3>
-              <p>Impostor, One-Word Clue or Escape Table. No app, no login.</p>
+              <p>NEON KAIDO, Nightline Drift, Impostor, One-Word Clue or Escape Table. No app, no login.</p>
             </li>
           </ol>
         </section>
@@ -303,76 +270,8 @@ export default function Landing() {
 
       <footer className="v4-foot">
         <b>TableShow</b>
-        <span>Free party games for the big screen and your phone.</span>
+        <span>Free party games and 3D drives for the big screen and your phone.</span>
       </footer>
-
-      {!popupDismissed && (
-        <div
-          className="v4x-backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) dismissPopup();
-          }}
-        >
-          <div
-            className="v4x-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="v4x-title"
-            aria-describedby="v4x-desc"
-          >
-            <button
-              type="button"
-              className="v4x-close"
-              onClick={dismissPopup}
-              aria-label="Close games popup"
-            >
-              <span aria-hidden="true">×</span>
-            </button>
-
-            <div className="v4x-head">
-              <span className="v4x-kicker">
-                <span className="v4x-kicker-dots" aria-hidden="true"><i /><i /><i /></span>
-                5 games · 1 room code
-              </span>
-              <h2 id="v4x-title" className="v4x-title">
-                Explore the <span className="v4x-mark">games</span> first<span className="v4x-dot">.</span>
-              </h2>
-              <p id="v4x-desc" className="v4x-sub">
-                Rain-soaked 3D co-op and midnight racing, plus three party classics — all in one place.
-                Take a look, then host or join below.
-              </p>
-            </div>
-
-            <ul className="v4x-games" aria-label="All games">
-              {GAMES_CATALOG.map((g) => (
-                <li key={g.id}>
-                  <a
-                    className={`v4x-game tone-${g.tone || 'purple'}`}
-                    href="/games"
-                    aria-label={`${g.name} — ${g.playersLabel}. Open the games page.`}
-                  >
-                    <span className="v4x-art" aria-hidden="true"><GameArt id={g.id} /></span>
-                    <span className="v4x-info">
-                      <b>{g.name}</b>
-                      <small>{g.playersLabel}</small>
-                    </span>
-                  </a>
-                </li>
-              ))}
-            </ul>
-
-            <div className="v4x-actions">
-              <a ref={popupCtaRef} className="v4x-cta" href="/games">
-                Explore all 5 games <span aria-hidden="true">→</span>
-              </a>
-              <button type="button" className="v4x-ghost" onClick={dismissPopup}>
-                Skip — host or join below
-              </button>
-              <span className="v4x-note">Free · No install · No login</span>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

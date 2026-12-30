@@ -1248,7 +1248,7 @@ export default function ScreenApp({ code: initialCode }) {
   }
 
   return (
-    <div className="screen-root" style={{ '--accent': accent }}>
+    <div className={'screen-root' + (!g ? ' is-lobby' : '')} style={{ '--accent': accent }}>
       <div className={'stage-wrap' + (state.gameId === 'impostor' && g ? ' horror' : '')}>
         <Stage
           players={players}

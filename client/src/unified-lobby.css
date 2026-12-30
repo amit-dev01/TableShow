@@ -842,3 +842,441 @@
     width: 52px;
   }
 }
+
+/* ============ Bright party theme for lobby (matches landing v4) ============ */
+
+.screen-root.is-lobby {
+  --lb-paper: #faf7f2;
+  --lb-card: #fffdf7;
+  --lb-ink: #1f1a4f;
+  --lb-muted: #56517a;
+  --lb-line: #e6e1f3;
+  --lb-purple: #6544e8;
+  --lb-purple-soft: #ece7ff;
+  --lb-coral: #ff6b5b;
+  --lb-coral-soft: #ffe7e2;
+  --lb-yellow-soft: #fff3cd;
+  --lb-blue-soft: #dcf4ff;
+  --lb-amber-soft: #ffe9cf;
+}
+
+/* Top bar as light chips */
+.screen-root.is-lobby .brand {
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(255, 253, 247, 0.96);
+  border: 1px solid rgba(31, 26, 79, 0.1);
+  box-shadow: 0 12px 28px -18px rgba(20, 16, 56, 0.6);
+  color: var(--lb-ink);
+  font-family: 'Outfit', sans-serif;
+  font-size: 19px;
+  font-weight: 800;
+  text-shadow: none;
+}
+
+.screen-root.is-lobby .brand .pill {
+  background: var(--lb-purple-soft);
+  border-color: transparent;
+  color: var(--lb-purple);
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 11px;
+}
+
+.screen-root.is-lobby .brand .pill.accent {
+  background: var(--lb-coral-soft);
+  color: #b3261e;
+}
+
+.screen-root.is-lobby .top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.screen-root.is-lobby .top-actions .btn.small,
+.screen-root.is-lobby .top-actions .btn.ul-all-games {
+  border: 1.5px solid var(--lb-line);
+  background: rgba(255, 253, 247, 0.96);
+  color: var(--lb-ink);
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-weight: 800;
+  font-size: 13px;
+  border-radius: 999px;
+  padding: 9px 14px;
+  box-shadow: 0 12px 28px -18px rgba(20, 16, 56, 0.6);
+}
+
+.screen-root.is-lobby .top-actions .btn.small:hover,
+.screen-root.is-lobby .top-actions .btn.ul-all-games:hover {
+  background: var(--lb-purple-soft);
+  border-color: #cfc6ee;
+}
+
+/* Panels */
+.screen-root.is-lobby .panel {
+  background: rgba(255, 253, 247, 0.96);
+  border: 1px solid rgba(31, 26, 79, 0.1);
+  box-shadow: 0 26px 60px -30px rgba(20, 16, 56, 0.65);
+  color: var(--lb-ink);
+  backdrop-filter: blur(18px) saturate(130%);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+}
+
+.screen-root.is-lobby .panel .label,
+.screen-root.is-lobby .panel.left.ul-join-panel .label {
+  color: var(--lb-purple);
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+}
+
+.screen-root.is-lobby .panel.left.ul-join-panel .ul-room-code {
+  background: linear-gradient(115deg, #6544e8 0%, #8b5cf6 45%, #ff6b5b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-family: 'Outfit', sans-serif;
+  font-weight: 800;
+}
+
+.screen-root.is-lobby .panel.left.ul-join-panel .hint {
+  color: var(--lb-muted);
+}
+
+.screen-root.is-lobby .panel.left.ul-join-panel .qr-card {
+  background: #fff;
+  box-shadow: 0 18px 36px -22px rgba(20, 16, 56, 0.55), 0 0 0 4px var(--lb-purple-soft);
+}
+
+.screen-root.is-lobby .panel.left.ul-join-panel .join-url {
+  color: var(--lb-muted);
+  font-weight: 800;
+}
+
+.screen-root.is-lobby .panel.left.ul-join-panel .ul-join-foot {
+  border-top: 1px solid var(--lb-line);
+  color: #6b6688;
+}
+
+.screen-root.is-lobby .ul-live-dot {
+  background: #22b573;
+  box-shadow: 0 0 8px rgba(34, 181, 115, 0.6);
+}
+
+.screen-root.is-lobby .ul-players-panel .p-title {
+  color: #8d86ab;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+}
+
+.screen-root.is-lobby .ul-players-panel .p-title span {
+  color: var(--lb-ink);
+}
+
+.screen-root.is-lobby .ul-players-panel .p-empty {
+  color: var(--lb-muted);
+}
+
+.screen-root.is-lobby .ul-players-panel .p-row {
+  border-top: 1px solid var(--lb-line);
+  color: var(--lb-ink);
+}
+
+.screen-root.is-lobby .ul-players-panel .p-row:first-of-type {
+  border-top: 0;
+}
+
+.screen-root.is-lobby .ul-players-panel .p-name {
+  color: var(--lb-ink);
+  font-weight: 700;
+}
+
+/* Game dock */
+.screen-root.is-lobby .ul-dock {
+  --ul-tone: #6544e8;
+  background:
+    radial-gradient(320px 140px at 100% 0%, rgba(255, 201, 60, 0.18), transparent 70%),
+    #fffdf7;
+  border: 1px solid rgba(31, 26, 79, 0.1);
+  box-shadow: 0 30px 70px -30px rgba(20, 16, 56, 0.72);
+  border-radius: 28px;
+}
+
+.screen-root.is-lobby .ul-dock.tone-neon { --ul-tone: #0b7fb1; }
+.screen-root.is-lobby .ul-dock.tone-amber { --ul-tone: #c76a00; }
+.screen-root.is-lobby .ul-dock.tone-coral { --ul-tone: #e2503f; }
+.screen-root.is-lobby .ul-dock.tone-yellow { --ul-tone: #b68400; }
+.screen-root.is-lobby .ul-dock.tone-purple { --ul-tone: #6544e8; }
+
+.screen-root.is-lobby .ul-dock-title {
+  color: var(--lb-purple);
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+}
+
+.screen-root.is-lobby .ul-dock-dot {
+  background: var(--ul-tone);
+  box-shadow: none;
+}
+
+.screen-root.is-lobby .ul-dock-count {
+  background: var(--lb-purple-soft);
+  border: 0;
+  color: var(--lb-purple);
+  font-weight: 800;
+}
+
+/* Game pick cards */
+.screen-root.is-lobby .ul-pick {
+  --ul-tone: #6544e8;
+  border: 1.5px solid var(--lb-line);
+  background: #fff;
+  border-radius: 18px;
+  box-shadow: 0 10px 22px -20px rgba(31, 26, 79, 0.45);
+}
+
+.screen-root.is-lobby .ul-pick.tone-neon { --ul-tone: #0b7fb1; }
+.screen-root.is-lobby .ul-pick.tone-amber { --ul-tone: #c76a00; }
+.screen-root.is-lobby .ul-pick.tone-coral { --ul-tone: #e2503f; }
+.screen-root.is-lobby .ul-pick.tone-yellow { --ul-tone: #b68400; }
+.screen-root.is-lobby .ul-pick.tone-purple { --ul-tone: #6544e8; }
+
+.screen-root.is-lobby .ul-pick:hover {
+  background: #fff;
+  border-color: #cfc6ee;
+  box-shadow: 0 16px 26px -20px rgba(31, 26, 79, 0.5);
+}
+
+.screen-root.is-lobby .ul-pick.on {
+  border-color: var(--ul-tone);
+  background: color-mix(in srgb, var(--ul-tone) 8%, #fff);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ul-tone) 45%, transparent), 0 14px 26px -18px color-mix(in srgb, var(--ul-tone) 60%, transparent);
+}
+
+.screen-root.is-lobby .ul-pick-art {
+  border-radius: 12px;
+  background: var(--lb-purple-soft);
+}
+
+.screen-root.is-lobby .ul-pick.tone-neon .ul-pick-art { background: var(--lb-blue-soft); }
+.screen-root.is-lobby .ul-pick.tone-amber .ul-pick-art { background: var(--lb-amber-soft); }
+.screen-root.is-lobby .ul-pick.tone-coral .ul-pick-art { background: var(--lb-coral-soft); }
+.screen-root.is-lobby .ul-pick.tone-yellow .ul-pick-art { background: var(--lb-yellow-soft); }
+.screen-root.is-lobby .ul-pick.tone-purple .ul-pick-art { background: var(--lb-purple-soft); }
+
+.screen-root.is-lobby .ul-pick-art::before {
+  content: '';
+  position: absolute;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.screen-root.is-lobby .ul-pick.tone-neon .ul-pick-art::before,
+.screen-root.is-lobby .ul-pick.tone-amber .ul-pick-art::before {
+  display: none;
+}
+
+.screen-root.is-lobby .ul-pick-art svg {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.screen-root.is-lobby .ul-pick.tone-coral .ul-pick-art svg,
+.screen-root.is-lobby .ul-pick.tone-yellow .ul-pick-art svg,
+.screen-root.is-lobby .ul-pick.tone-purple .ul-pick-art svg {
+  width: 68%;
+  height: 68%;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 10px rgba(31, 26, 79, 0.16));
+}
+
+.screen-root.is-lobby .ul-pick-badge,
+.screen-root.is-lobby .badge.ul-badge {
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(31, 26, 79, 0.08);
+  color: var(--lb-ink);
+  font-weight: 800;
+}
+
+.screen-root.is-lobby .ul-pick-name b {
+  color: var(--lb-ink);
+}
+
+.screen-root.is-lobby .ul-pick-meta small {
+  color: var(--lb-muted);
+}
+
+.screen-root.is-lobby .ul-pick-num {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid var(--lb-line);
+  color: #8d86ab;
+}
+
+.screen-root.is-lobby .ul-pick.on .ul-pick-num {
+  background: var(--ul-tone);
+  border-color: transparent;
+  color: #fff;
+}
+
+/* Picked game details + actions */
+.screen-root.is-lobby .ul-dock-foot {
+  border-top: 1px solid var(--lb-line);
+}
+
+.screen-root.is-lobby .ul-picked-name {
+  color: var(--ul-tone);
+}
+
+.screen-root.is-lobby .ul-picked-tag {
+  color: var(--lb-muted);
+}
+
+.screen-root.is-lobby .ul-howto {
+  color: #6b6688;
+}
+
+.screen-root.is-lobby .ul-howto span {
+  color: #fff;
+  background: var(--ul-tone);
+}
+
+.screen-root.is-lobby .ul-dock-actions .btn {
+  border: 1.5px solid var(--lb-line);
+  background: #fff;
+  color: var(--lb-ink);
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-weight: 800;
+  border-radius: 15px;
+}
+
+.screen-root.is-lobby .ul-dock-actions .btn:hover:not(:disabled) {
+  background: var(--lb-purple-soft);
+  border-color: #cfc6ee;
+}
+
+.screen-root.is-lobby .ul-dock-actions .btn.primary {
+  border: 0;
+  background: var(--lb-purple);
+  color: #fff;
+  box-shadow: 0 16px 30px -16px rgba(101, 68, 232, 0.85);
+}
+
+.screen-root.is-lobby .ul-dock-actions .btn.primary:hover:not(:disabled) {
+  background: #5636d6;
+}
+
+.screen-root.is-lobby .ul-dock-actions .btn.primary:disabled {
+  background: #d8d2ec;
+  color: #6b6688;
+  box-shadow: none;
+  opacity: 1;
+}
+
+.screen-root.is-lobby .ul-dock-actions .btn.ul-nk-coop-btn {
+  border: 0;
+  background: linear-gradient(135deg, #6544e8 0%, #8b5cf6 50%, #ff6b5b 100%);
+  color: #fff;
+  box-shadow: 0 16px 30px -16px rgba(101, 68, 232, 0.85);
+}
+
+.screen-root.is-lobby .ul-dock-actions .btn.ul-nk-coop-btn:hover {
+  background: linear-gradient(135deg, #5636d6 0%, #7c4cf0 50%, #ff5a48 100%);
+}
+
+/* Phone lobby in the same bright theme */
+.phone-body.phx-lobby .phx-hero {
+  background: linear-gradient(160deg, #7253f4 0%, #5b3adf 100%);
+  border: 0;
+  box-shadow: 0 18px 38px -22px rgba(91, 58, 223, 0.75);
+}
+
+.phone-body.phx-lobby .phx-card {
+  background: #fffdf7;
+  border: 1px solid rgba(31, 26, 79, 0.1);
+  box-shadow: 0 16px 34px -26px rgba(20, 16, 56, 0.55);
+}
+
+.phone-body.phx-lobby .phx-sec-head {
+  color: #6544e8;
+}
+
+.phone-body.phx-lobby .phx-sec-head b {
+  color: #1f1a4f;
+}
+
+.phone-body.phx-lobby .phx-sec-head small {
+  color: #8d86ab;
+}
+
+.phone-body.phx-lobby .phx-player-chip {
+  background: #faf7f2;
+  border: 1px solid #e6e1f3;
+  color: #1f1a4f;
+}
+
+.phone-body.phx-lobby .phx-player-chip.you {
+  background: #ece7ff;
+  border-color: #cfc6ee;
+  color: #1f1a4f;
+}
+
+.phone-body.phx-lobby .phx-game {
+  --phx-tone: #6544e8;
+  background: #fff;
+  border: 1px solid #e6e1f3;
+  border-radius: 15px;
+}
+
+.phone-body.phx-lobby .phx-game.tone-neon { --phx-tone: #0b7fb1; }
+.phone-body.phx-lobby .phx-game.tone-amber { --phx-tone: #c76a00; }
+.phone-body.phx-lobby .phx-game.tone-coral { --phx-tone: #e2503f; }
+.phone-body.phx-lobby .phx-game.tone-yellow { --phx-tone: #b68400; }
+.phone-body.phx-lobby .phx-game.tone-purple { --phx-tone: #6544e8; }
+
+.phone-body.phx-lobby .phx-idx {
+  color: #9a94b8;
+}
+
+.phone-body.phx-lobby .phx-art {
+  background: #ece7ff;
+  border: 1px solid #e6e1f3;
+}
+
+.phone-body.phx-lobby .phx-game.tone-neon .phx-art { background: #dcf4ff; }
+.phone-body.phx-lobby .phx-game.tone-amber .phx-art { background: #ffe9cf; }
+.phone-body.phx-lobby .phx-game.tone-coral .phx-art { background: #ffe7e2; }
+.phone-body.phx-lobby .phx-game.tone-yellow .phx-art { background: #fff3cd; }
+.phone-body.phx-lobby .phx-game.tone-purple .phx-art { background: #ece7ff; }
+
+.phone-body.phx-lobby .phx-art svg {
+  object-fit: cover;
+}
+
+.phone-body.phx-lobby .phx-game.tone-coral .phx-art svg,
+.phone-body.phx-lobby .phx-game.tone-yellow .phx-art svg,
+.phone-body.phx-lobby .phx-game.tone-purple .phx-art svg {
+  object-fit: contain;
+  padding: 4px;
+}
+
+.phone-body.phx-lobby .phx-info b {
+  color: #1f1a4f;
+}
+
+.phone-body.phx-lobby .phx-info small {
+  color: #56517a;
+}
+
+.phone-body.phx-lobby .phx-tone {
+  background: var(--phx-tone);
+  box-shadow: none;
+}
