@@ -41,9 +41,12 @@ function TopBar({ state, onLobby, musicOn, onToggleMusic }) {
 function LobbyLeft({ state, selected, setSelected, onStart, onStartDriftSolo }) {
   const game = state.games.find((g) => g.id === selected) || state.games[0];
   const connected = state.players.filter((p) => p.connected).length;
-  const canStart = game && connected >= game.minPlayers && connected <= game.maxPlayers;
+  // Nightline Drift can start right away with AI rivals and keyboard controls
+  // when nobody has joined from a phone yet.
+  const soloDrift = Boolean(game && game.id === 'drift' && connected === 0);
+  const canStart = game && (soloDrift || (connected >= game.minPlayers && connected <= game.maxPlayers));
   let note = '';
-  if (game) {
+  if (game && !soloDrift) {
     if (connected < game.minPlayers) {
       const need = game.minPlayers - connected;
       note = `Needs ${need} more player${need === 1 ? '' : 's'}`;
@@ -64,6 +67,19 @@ function LobbyLeft({ state, selected, setSelected, onStart, onStartDriftSolo }) 
 
       <div className="picker">
         <div className="label">PICK A GAME</div>
+        <button
+          className="btn primary big"
+          disabled={!canStart}
+          onClick={() => (soloDrift ? onStartDriftSolo('kolkata') : onStart(selected))}
+          style={{ position: 'sticky', top: 0, zIndex: 2, boxShadow: '0 10px 30px rgba(0,0,0,0.45)' }}
+        >
+          {canStart ? (soloDrift ? 'Start Nightline Drift (Solo vs AI)' : `Start ${game.name}`) : note || 'Pick a game'}
+        </button>
+        {selected === 'drift' && !soloDrift && (
+          <button className="btn" onClick={() => onStartDriftSolo('kolkata')}>
+            Solo Test vs AI (Keyboard)
+          </button>
+        )}
         {state.games.map((g) => (
           <button key={g.id} className={'game-card' + (selected === g.id ? ' on' : '')} onClick={() => setSelected(g.id)}>
             <span className="game-ico">{g.id === 'impostor' ? '🕵️' : g.id === 'clue' ? '🧩' : g.id === 'drift' ? '🏎️' : '🔐'}</span>
@@ -84,14 +100,6 @@ function LobbyLeft({ state, selected, setSelected, onStart, onStartDriftSolo }) 
               </div>
             ))}
           </div>
-        )}
-        <button className="btn primary big" disabled={!canStart} onClick={() => onStart(selected)}>
-          {canStart ? `Start ${game.name}` : note || 'Pick a game'}
-        </button>
-        {selected === 'drift' && (
-          <button className="btn" onClick={() => onStartDriftSolo('kolkata')}>
-            Solo Test vs AI (Keyboard)
-          </button>
         )}
       </div>
     </div>
@@ -817,7 +825,13 @@ export default function ScreenApp({ code: initialCode }) {
   const [state, setState] = useState(null);
   const [fatal, setFatal] = useState(null);
   const [toast, setToast] = useState(null);
-  const [selected, setSelected] = useState('impostor');
+  const [selected, setSelected] = useState(() => {
+    try {
+      const requested = new URLSearchParams(window.location.search).get('game');
+      if (requested && ['impostor', 'clue', 'escape', 'drift'].includes(requested)) return requested;
+    } catch {}
+    return 'impostor';
+  });
   const [deadline, setDeadline] = useState(null);
   const [now, setNow] = useState(Date.now());
   const [celebrate, setCelebrate] = useState([]);
