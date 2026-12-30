@@ -1,29 +1,53 @@
 # TableShow / Nightline Drift — Asset Credits & Licenses
 
-All Nightline Drift assets created in this build are original procedural exports generated locally via Blender 5.3 scripts or Python/NumPy/Pillow scripts, released as CC0-equivalent (no external copyrighted models, textures, or real brand logos).
+## Verified Public Domain (CC0 1.0) Assets — Poly Haven
+All downloaded environment HDRIs, photogrammetry PBR texture sets, and prop GLBs are sourced directly via the live Poly Haven API (`https://api.polyhaven.com/files/<id>`) under **CC0 1.0 Universal (Public Domain)**.
 
-## 3D Models (Blender 5.3 — `scripts/blender/`)
-- `client/public/models/drift/drift-car.glb` — Original script (`scripts/blender/build_drift_car.py`), License: CC0 / Project original
-- `client/public/models/drift/street-props.glb` — Original script (`scripts/blender/build_street_assets.py`), License: CC0 / Project original
-- `client/public/models/drift/building-kolkata.glb` — Original script (`scripts/blender/build_street_assets.py`), License: CC0 / Project original
-- `client/public/models/drift/building-tokyo.glb` — Original script (`scripts/blender/build_street_assets.py`), License: CC0 / Project original
-- `client/public/models/drift/building-london.glb` — Original script (`scripts/blender/build_street_assets.py`), License: CC0 / Project original
+### HDRI Environment Maps (`client/public/env/`)
+- `client/public/env/kolkata_night.hdr` — `cobblestone_street_night` by Greg Zaal, Jenelle van Heerden (HDRI (1k.hdr)), CC0 1.0 — https://polyhaven.com/a/cobblestone_street_night
+- `client/public/env/tokyo_night.hdr` — `dresden_station_night` by Greg Zaal (HDRI (1k.hdr)), CC0 1.0 — https://polyhaven.com/a/dresden_station_night
+- `client/public/env/golden.hdr` — `belfast_sunset` by Greg Zaal, Dimitrios Savva (HDRI (1k.hdr)), CC0 1.0 — https://polyhaven.com/a/belfast_sunset
+- `client/public/env/overcast.hdr` — `bloem_train_track_cloudy` by Jenelle van Heerden, Greg Zaal (HDRI (1k.hdr)), CC0 1.0 — https://polyhaven.com/a/bloem_train_track_cloudy
+- `client/public/env/night.hdr` — Pre-existing TableShow HDRI fallback (kept untouched)
 
-## PBR Texture Sets, Decals & Signage (`scripts/generate_pbr_textures.py`)
-- `client/public/textures/drift/kolkata_road_*.png` — Original procedural asphalt PBR set, CC0
-- `client/public/textures/drift/tokyo_road_*.png` — Original procedural dark asphalt PBR set, CC0
-- `client/public/textures/drift/london_cobble_*.png` — Original procedural granite cobblestone PBR set, CC0
-- `client/public/textures/drift/kolkata_wall_*.png`, `tokyo_wall_*.png`, `london_wall_*.png` — Original procedural plaster/brick PBR sets, CC0
-- `client/public/textures/drift/sidewalk_*.png`, `puddle_noise.png`, `decal_atlas.png` — Original procedural maps, CC0
-- `client/public/textures/drift/sign_*.png` — Original invented shop signage (no real trademarks), CC0
+### Photogrammetry PBR Texture Sets (`client/public/textures/drift/`)
+- `client/public/textures/drift/kolkata_road_{albedo,normal,rough,ao}.jpg` — `asphalt_02` by Rob Tuytel (PBR texture (1K JPG, nor_gl)), CC0 1.0 — https://polyhaven.com/a/asphalt_02
+- `client/public/textures/drift/tokyo_road_{albedo,normal,rough,ao}.jpg` — `asphalt_04` by Jenelle van Heerden, Sergej Majboroda (PBR texture (1K JPG, nor_gl)), CC0 1.0 — https://polyhaven.com/a/asphalt_04
+- `client/public/textures/drift/london_cobble_{albedo,normal,rough,ao}.jpg` — `cobblestone_floor_08` by Rob Tuytel (PBR texture (1K JPG, nor_gl)), CC0 1.0 — https://polyhaven.com/a/cobblestone_floor_08
+- `client/public/textures/drift/sidewalk_{albedo,normal,rough,ao}.jpg` — `brick_pavement_02` by Charlotte Baglioni (PBR texture (1K JPG, nor_gl)), CC0 1.0 — https://polyhaven.com/a/brick_pavement_02
+- `client/public/textures/drift/kolkata_wall_{albedo,normal,rough,ao}.jpg` — `worn_plaster_wall` by Dimitrios Savva (PBR texture (1K JPG, nor_gl)), CC0 1.0 — https://polyhaven.com/a/worn_plaster_wall
+- `client/public/textures/drift/london_wall_{albedo,normal,rough,ao}.jpg` — `brick_wall_001` by Rob Tuytel, Dimitrios Savva (PBR texture (1K JPG, nor_gl)), CC0 1.0 — https://polyhaven.com/a/brick_wall_001
+- `client/public/textures/drift/tokyo_wall_{albedo,normal,rough,ao}.jpg` — `concrete_wall_008` by Dario Barresi, Charlotte Baglioni (PBR texture (1K JPG, nor_gl)), CC0 1.0 — https://polyhaven.com/a/concrete_wall_008
+
+### 3D Prop Models (`client/public/models/drift/cc0/`)
+- `client/public/models/drift/cc0/street_lamp_01.glb` — `street_lamp_01` by Josh Dean (3D model (1K GLTF packed to GLB, 512px JPG textures)), CC0 1.0 — https://polyhaven.com/a/street_lamp_01
+- `client/public/models/drift/cc0/metal_trash_can.glb` — `metal_trash_can` by GurJas Studios (3D model (1K GLTF packed to GLB, 512px JPG textures)), CC0 1.0 — https://polyhaven.com/a/metal_trash_can
+- `client/public/models/drift/cc0/fire_hydrant.glb` — `fire_hydrant` by Gonçalo Felício (3D model (1K GLTF packed to GLB, 512px JPG textures)), CC0 1.0 — https://polyhaven.com/a/fire_hydrant
+- `client/public/models/drift/cc0/barrel_03.glb` — `barrel_03` by Serhii Khromov (3D model (1K GLTF packed to GLB, 512px JPG textures)), CC0 1.0 — https://polyhaven.com/a/barrel_03
+- `client/public/models/drift/cc0/cardboard_box_01.glb` — `cardboard_box_01` by Rahul Chaudhary (3D model (1K GLTF packed to GLB, 512px JPG textures)), CC0 1.0 — https://polyhaven.com/a/cardboard_box_01
+
+## Original Project-Generated Assets (CC0 / Project Original)
+### 3D Vehicles & Architecture (Blender 5.3 — `scripts/blender/`)
+- `client/public/models/drift/drift-car.glb` — Original Kolkata Ambassador Mk. IV–inspired taxi (`scripts/blender/build_drift_car.py`), CC0 / Project original
+- `client/public/models/drift/drift-coupe.glb` — Original street drift coupe (`scripts/blender/build_drift_car.py`), CC0 / Project original
+- `client/public/models/drift/street-props.glb` — Original streetlamps, stall, poles & props (`scripts/blender/build_street_assets.py`), CC0 / Project original
+- `client/public/models/drift/building-kolkata.glb`, `building-tokyo.glb`, `building-london.glb` — Original modular city building kits (`scripts/blender/build_street_assets.py`), CC0 / Project original
+
+### Signage, Vehicle Graphics, Decals & Masks (`scripts/fetch_drift_cc0.py`)
+- `client/public/textures/drift/sign_kolkata_0..3.png` — Original Bengali hand-painted shop signboards (`চা ঘর`, `মিষ্টান্ন ভাণ্ডার`, `দর্জি`, `বই ঘর`), CC0
+- `client/public/textures/drift/sign_tokyo_0..3.png` — Original Japanese neon signs (`ラーメン 深夜`, `湾岸モータース`, `喫茶・珈琲`, `ネオン整備`), CC0
+- `client/public/textures/drift/sign_london_0..3.png` — Original Victorian fascia signs (`THAMES PUB`, `CROWN BOOKS`, `CITY MOTORS`, `BRIDGE CAFE`), CC0
+- `client/public/textures/drift/taxi_sign.png` — Original backlit `TAXI` roof-box panel, CC0
+- `client/public/textures/drift/plate_kolkata.png` — Original West Bengal taxi plate `WB 04 E 1957`, CC0
+- `client/public/textures/drift/interior_kolkata.png`, `interior_tokyo.png`, `interior_london.png` — Original multi-room shop window interiors, CC0
+- `client/public/textures/drift/puddle_noise.png` — Seamless periodic fBM monsoon puddle mask (0.03 mirror -> 0.78 damp stone), CC0
+- `client/public/textures/drift/decal_atlas.png` — 2x2 RGBA road decal atlas (oil slick, cracks, manhole cover, zebra marks), CC0
 
 ## Existing Repo Assets (Pre-existing)
-- `client/public/env/night.hdr` — Pre-existing TableShow HDRI environment map
 - `client/public/audio/mystery-loop.mp3` — Pre-existing TableShow audio loop
 - `client/public/models/candelabra.glb`, `monster.glb`, `spellbook.glb` — Pre-existing TableShow props
 
 ## Runtime Procedural WebGL Additions (Original, CC0 / Project original)
-All of the following are generated at runtime from code in `client/src/drift/` — no external models, textures, sounds or brands:
 - `DriftSky.jsx` — procedural living sky dome (stars, moon/sun, clouds, city glow, lightning)
 - `DriftPostFX.jsx` — custom volumetric fog ray-march, radial speed blur and adaptive exposure effects (postprocessing library, MIT)
 - `DriftAtmosphere.jsx` — GPU rain/snow/splash shaders, lightning pulses, lamp pool

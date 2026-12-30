@@ -32,27 +32,27 @@ export function useDriftTextures(cityId) {
     const wallPrefix = `${cityId}_wall`;
 
     const road = {
-      map: loadTex(`/textures/drift/${roadPrefix}_albedo.png`, true, 1, 1),
-      normalMap: loadTex(`/textures/drift/${roadPrefix}_normal.png`, false, 1, 1),
-      roughnessMap: loadTex(`/textures/drift/${roadPrefix}_rough.png`, false, 1, 1),
-      aoMap: loadTex(`/textures/drift/${roadPrefix}_ao.png`, false, 1, 1),
+      map: loadTex(`/textures/drift/${roadPrefix}_albedo.jpg`, true, 1, 1),
+      normalMap: loadTex(`/textures/drift/${roadPrefix}_normal.jpg`, false, 1, 1),
+      roughnessMap: loadTex(`/textures/drift/${roadPrefix}_rough.jpg`, false, 1, 1),
+      aoMap: loadTex(`/textures/drift/${roadPrefix}_ao.jpg`, false, 1, 1),
     };
 
     const sidewalk = {
-      map: loadTex('/textures/drift/sidewalk_albedo.png', true, 1, 1),
-      normalMap: loadTex('/textures/drift/sidewalk_normal.png', false, 1, 1),
-      roughnessMap: loadTex('/textures/drift/sidewalk_rough.png', false, 1, 1),
-      aoMap: loadTex('/textures/drift/sidewalk_ao.png', false, 1, 1),
+      map: loadTex('/textures/drift/sidewalk_albedo.jpg', true, 1, 1),
+      normalMap: loadTex('/textures/drift/sidewalk_normal.jpg', false, 1, 1),
+      roughnessMap: loadTex('/textures/drift/sidewalk_rough.jpg', false, 1, 1),
+      aoMap: loadTex('/textures/drift/sidewalk_ao.jpg', false, 1, 1),
     };
 
     const wall = {
-      map: loadTex(`/textures/drift/${wallPrefix}_albedo.png`, true, 2, 2),
-      normalMap: loadTex(`/textures/drift/${wallPrefix}_normal.png`, false, 2, 2),
-      roughnessMap: loadTex(`/textures/drift/${wallPrefix}_rough.png`, false, 2, 2),
-      aoMap: loadTex(`/textures/drift/${wallPrefix}_ao.png`, false, 2, 2),
+      map: loadTex(`/textures/drift/${wallPrefix}_albedo.jpg`, true, 1, 1),
+      normalMap: loadTex(`/textures/drift/${wallPrefix}_normal.jpg`, false, 1, 1),
+      roughnessMap: loadTex(`/textures/drift/${wallPrefix}_rough.jpg`, false, 1, 1),
+      aoMap: loadTex(`/textures/drift/${wallPrefix}_ao.jpg`, false, 1, 1),
     };
 
-    const puddleMask = loadTex('/textures/drift/puddle_noise.png', false, 1, 1);
+    const puddleMask = loadTex('/textures/drift/puddle_noise.png', false, 0.45, 0.25);
     const decalAtlas = loadTex('/textures/drift/decal_atlas.png', true, 1, 1);
     decalAtlas.wrapS = THREE.ClampToEdgeWrapping;
     decalAtlas.wrapT = THREE.ClampToEdgeWrapping;
@@ -80,6 +80,37 @@ export function useDriftTextures(cityId) {
     bundle.decalAtlas.dispose();
     bundle.signs.forEach((t) => t.dispose());
     bundle.interior.dispose();
+  }, [bundle]);
+
+  return bundle;
+}
+
+// City-independent vehicle textures (Ambassador taxi lightbox + WB 04 E 1957 plate).
+export function useVehicleTextures() {
+  const { gl } = useThree();
+  const bundle = useMemo(() => {
+    const loader = new THREE.TextureLoader();
+    const maxAniso = Math.min(16, gl.capabilities.getMaxAnisotropy() || 1);
+    const loadOne = (url) => {
+      const t = loader.load(url);
+      t.wrapS = THREE.ClampToEdgeWrapping;
+      t.wrapT = THREE.ClampToEdgeWrapping;
+      t.anisotropy = maxAniso;
+      // glTF planar UVs use top-left origin, so vehicle textures must NOT flip Y.
+      t.flipY = false;
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.needsUpdate = true;
+      return t;
+    };
+    return {
+      taxiSign: loadOne('/textures/drift/taxi_sign.png'),
+      plateKolkata: loadOne('/textures/drift/plate_kolkata.png'),
+    };
+  }, [gl]);
+
+  useEffect(() => () => {
+    bundle.taxiSign.dispose();
+    bundle.plateKolkata.dispose();
   }, [bundle]);
 
   return bundle;

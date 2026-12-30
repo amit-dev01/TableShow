@@ -1,24 +1,27 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, MeshReflectorMaterial } from '@react-three/drei';
 import * as THREE from 'three';
 import { getTrack, sampleAtS } from './tracks.js';
 import { getCityConfig } from './cities.js';
-import { useContactShadowTexture, useDriftTextures, useSoftParticleTexture } from './useDriftTextures.js';
+import { useContactShadowTexture, useDriftTextures, useSoftParticleTexture, useVehicleTextures } from './useDriftTextures.js';
 import { BlenderCar, BlenderCityEnvironment } from './DriftModels.jsx';
 import { DriftParticles, PooledStreetLamps, WeatherSystem } from './DriftAtmosphere.jsx';
 import DriftPostFX from './DriftPostFX.jsx';
 import DriftSky from './DriftSky.jsx';
 import { AmbientTraffic, SidewalkCrowd, AmbientAtmosphere } from './DriftLife.jsx';
-import { buildLampPositions } from './driftState.js';
 import { makeDetailedStandard } from './materialPatches.js';
 import { getQuality } from './effectsConfig.js';
 import { DriftAudio } from './audio.js';
 import './drift-extra.css';
 
 const ROAD_Y = 0;
+// Stable constant array reference so drei MeshReflectorMaterial NEVER reallocates FBOs / leaks GPU textures!
+const REFLECTOR_BLUR = [140, 40];
 
-function makeRibbonGeometry(track, leftOffset, rightOffset, y = 0, uvWidth = 10, uvRepeatLen = 8) {
+// When asXYPlane=true, stores local vertices as (wx, -wz, wy) with normal (0, 0, 1) so mounting the
+// mesh with rotation-x={-Math.PI/2} aligns MeshReflectorMaterial's local +Z mirror plane exactly to Y=0!
+function makeRibbonGeometry(track, leftOffset, rightOffset, y = 0, uvWidth = 10, uvRepeatLen = 8, asXYPlane = false) {
   const segs = track.samples;
   const n = segs.length;
   const positions = new Float32Array((n + 1) * 2 * 3);
@@ -35,10 +38,17 @@ function makeRibbonGeometry(track, leftOffset, rightOffset, y = 0, uvWidth = 10,
     const rz = p.z + p.rz * rightOffset;
 
     const vi = i * 6;
-    positions[vi] = lx; positions[vi + 1] = y; positions[vi + 2] = lz;
-    positions[vi + 3] = rx; positions[vi + 4] = y; positions[vi + 5] = rz;
-    normals[vi] = 0; normals[vi + 1] = 1; normals[vi + 2] = 0;
-    normals[vi + 3] = 0; normals[vi + 4] = 1; normals[vi + 5] = 0;
+    if (asXYPlane) {
+      positions[vi] = lx; positions[vi + 1] = -lz; positions[vi + 2] = y;
+      positions[vi + 3] = rx; positions[vi + 4] = -rz; positions[vi + 5] = y;
+      normals[vi] = 0; normals[vi + 1] = 0; normals[vi + 2] = 1;
+      normals[vi + 3] = 0; normals[vi + 4] = 0; normals[vi + 5] = 1;
+    } else {
+      positions[vi] = lx; positions[vi + 1] = y; positions[vi + 2] = lz;
+      positions[vi + 3] = rx; positions[vi + 4] = y; positions[vi + 5] = rz;
+      normals[vi] = 0; normals[vi + 1] = 1; normals[vi + 2] = 0;
+      normals[vi + 3] = 0; normals[vi + 4] = 1; normals[vi + 5] = 0;
+    }
 
     const ui = i * 4;
     const v = sVal / uvRepeatLen;
@@ -49,8 +59,9 @@ function makeRibbonGeometry(track, leftOffset, rightOffset, y = 0, uvWidth = 10,
     if (i < n) {
       const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
       const ii = i * 6;
-      indices[ii] = a; indices[ii + 1] = c; indices[ii + 2] = b;
-      indices[ii + 3] = b; indices[ii + 4] = c; indices[ii + 5] = d;
+      // Front-facing +Y (or local +Z when asXYPlane=true, rotated -PI/2 around X to world +Y)
+      indices[ii] = a; indices[ii + 1] = b; indices[ii + 2] = c;
+      indices[ii + 3] = b; indices[ii + 4] = d; indices[ii + 5] = c;
     }
   }
 
@@ -83,7 +94,7 @@ function makeWallGeometry(track, offset, height = 0.72, thickness = 0.55) {
       uvs.push(sVal / 4, 0, sVal / 4, 1);
       if (i < n) {
         const a = start + i * 2, b = a + 1, c = a + 2, d = a + 3;
-        idx.push(a, c, b, b, c, d);
+        idx.push(a, b, c, b, d, c);
       }
       cursor += 2;
     }
@@ -106,7 +117,7 @@ function makeWallGeometry(track, offset, height = 0.72, thickness = 0.55) {
 // Automatically upgrades from flat graybox -> full PBR maps -> wet puddle Fresnel reflections!
 function TrackSurface({ track, city, effects, textures }) {
   const hw = track.halfWidth;
-  const roadGeo = useMemo(() => makeRibbonGeometry(track, -hw, hw, ROAD_Y, 8.5, 8.5), [track, hw]);
+  const roadGeo = useMemo(() => makeRibbonGeometry(track, -hw, hw, ROAD_Y, 8.5, 8.5, true), [track, hw]);
   const leftWalkGeo = useMemo(() => makeRibbonGeometry(track, -(hw + 5.8), -hw, 0.16, 4.0, 4.0), [track, hw]);
   const rightWalkGeo = useMemo(() => makeRibbonGeometry(track, hw, hw + 5.8, 0.16, 4.0, 4.0), [track, hw]);
   const leftWallGeo = useMemo(() => makeWallGeometry(track, -(hw + 0.3), 0.72, 0.55), [track, hw]);
@@ -145,57 +156,62 @@ function TrackSurface({ track, city, effects, textures }) {
   const sil = effects.silhouetteMode;
   const pbr = effects.pbrTextures && !sil;
   const wet = effects.wetRoad && !sil;
-  const roadColor = sil ? '#ffffff' : wet ? '#9ea3ad' : pbr ? '#e0e0e0' : city.roadBase;
-  const roadRough = wet ? 0.32 : city.roadRoughness;
+  const roadColor = sil ? '#9a9a9a' : wet ? '#5a5e66' : pbr ? '#e0e0e0' : city.roadBase;
+  const roadRough = wet ? 0.40 : city.roadRoughness;
+  const normalScale = useMemo(() => new THREE.Vector2(wet ? 0.45 : 1.0, wet ? 0.45 : 1.0), [wet]);
 
   // Prompts 15 / 16 / 18: detailed sidewalk & barrier materials (roughness breakup, grime, anti-tile)
   const detailMat = useMemo(() => makeDetailedStandard({
     color: pbr ? '#d8d2ca' : city.sidewalk,
-    roughness: wet ? 0.50 : 0.88,
+    roughness: wet ? 0.52 : 0.88,
     map: pbr ? textures.sidewalk.map : null,
     normalMap: pbr ? textures.sidewalk.normalMap : null,
     roughnessMap: pbr ? textures.sidewalk.roughnessMap : null,
   }, effects.roughnessBreakup ? { grime: 0.5, rough: 0.75, scale: 0.16, antiTile: 0.32 } : { grime: 0, rough: 0, scale: 0.16, antiTile: 0 }),
   [pbr, wet, city.sidewalk, textures, effects.roughnessBreakup]);
   const barrierMat = useMemo(() => makeDetailedStandard({
-    color: sil ? '#0f0f0f' : city.curbB,
+    color: city.curbB,
     roughness: wet ? 0.52 : 0.85,
   }, effects.roughnessBreakup ? { grime: 0.65, rough: 0.55, scale: 0.2, antiTile: 0 } : { grime: 0, rough: 0, scale: 0.2, antiTile: 0 }),
-  [sil, wet, city.curbB, effects.roughnessBreakup]);
+  [wet, city.curbB, effects.roughnessBreakup]);
   useEffect(() => () => { detailMat.dispose(); barrierMat.dispose(); }, [detailMat, barrierMat]);
 
   return (
     <group>
-      {/* Distant dark city ground skirt */}
-      <mesh rotation-x={-Math.PI / 2} position-y={-0.14} receiveShadow>
+      {/* Distant city ground skirt */}
+      <mesh rotation-x={-Math.PI / 2} position-y={-0.14} receiveShadow={!sil}>
         <planeGeometry args={[1000, 1000]} />
-        <meshStandardMaterial color={sil ? '#ffffff' : '#0b0e16'} roughness={1} />
+        {sil ? (
+          <meshBasicMaterial color="#9a9a9a" toneMapped={false} />
+        ) : (
+          <meshStandardMaterial color="#0b0e16" roughness={1} />
+        )}
       </mesh>
 
-      {/* Road ribbon: switches between wet Fresnel planar reflection & crisp PBR asphalt */}
-      <mesh geometry={roadGeo} receiveShadow>
+      {/* Road ribbon rotated -PI/2 on X so MeshReflectorMaterial's local +Z mirror plane is horizontal Y=0! */}
+      <mesh geometry={roadGeo} rotation-x={-Math.PI / 2} receiveShadow={!sil}>
         {wet ? (
           <MeshReflectorMaterial
-            blur={[180, 56]}
+            blur={REFLECTOR_BLUR}
             resolution={512}
-            mixBlur={0.85}
-            mixStrength={38}
-            depthScale={0.5}
-            minDepthThreshold={0.35}
-            maxDepthThreshold={1.4}
-            mirror={0.84}
+            mixBlur={0.9}
+            mixStrength={4.8}
+            depthScale={0.25}
+            minDepthThreshold={0.12}
+            maxDepthThreshold={2.2}
+            mirror={0.92}
             color={roadColor}
             roughness={roadRough}
-            metalness={0.14}
+            metalness={0.0}
             map={pbr ? textures.road.map : null}
             normalMap={pbr ? textures.road.normalMap : null}
-            normalScale={pbr ? new THREE.Vector2(0.85, 0.85) : undefined}
+            normalScale={pbr ? normalScale : undefined}
             roughnessMap={textures.puddleMask}
             aoMap={pbr ? textures.road.aoMap : null}
             aoMapIntensity={0.45}
           />
         ) : sil ? (
-          <meshBasicMaterial color="#ffffff" />
+          <meshBasicMaterial color="#9a9a9a" toneMapped={false} />
         ) : (
           <meshStandardMaterial
             color={roadColor}
@@ -203,7 +219,7 @@ function TrackSurface({ track, city, effects, textures }) {
             metalness={0}
             map={pbr ? textures.road.map : null}
             normalMap={pbr ? textures.road.normalMap : null}
-            normalScale={pbr ? new THREE.Vector2(1.1, 1.1) : undefined}
+            normalScale={pbr ? normalScale : undefined}
             roughnessMap={pbr ? textures.road.roughnessMap : null}
             aoMap={pbr ? textures.road.aoMap : null}
             aoMapIntensity={0.7}
@@ -212,25 +228,25 @@ function TrackSurface({ track, city, effects, textures }) {
       </mesh>
 
       {/* Sidewalks */}
-      <mesh geometry={leftWalkGeo} receiveShadow>
-        {sil ? <meshBasicMaterial color="#e8e8e8" /> : <primitive object={detailMat} attach="material" />}
+      <mesh geometry={leftWalkGeo} receiveShadow={!sil}>
+        {sil ? <meshBasicMaterial color="#b8b8b8" toneMapped={false} /> : <primitive object={detailMat} attach="material" />}
       </mesh>
-      <mesh geometry={rightWalkGeo} receiveShadow>
-        {sil ? <meshBasicMaterial color="#e8e8e8" /> : <primitive object={detailMat} attach="material" />}
+      <mesh geometry={rightWalkGeo} receiveShadow={!sil}>
+        {sil ? <meshBasicMaterial color="#b8b8b8" toneMapped={false} /> : <primitive object={detailMat} attach="material" />}
       </mesh>
 
       {/* Barriers */}
-      <mesh geometry={leftWallGeo} castShadow receiveShadow>
-        <primitive object={barrierMat} attach="material" />
+      <mesh geometry={leftWallGeo} castShadow={!sil} receiveShadow={!sil}>
+        {sil ? <meshBasicMaterial color="#101010" toneMapped={false} /> : <primitive object={barrierMat} attach="material" />}
       </mesh>
-      <mesh geometry={rightWallGeo} castShadow receiveShadow>
-        <primitive object={barrierMat} attach="material" />
+      <mesh geometry={rightWallGeo} castShadow={!sil} receiveShadow={!sil}>
+        {sil ? <meshBasicMaterial color="#101010" toneMapped={false} /> : <primitive object={barrierMat} attach="material" />}
       </mesh>
 
       {/* Center dashed line */}
-      <instancedMesh ref={stripeRef} args={[null, null, stripeMatrices.length]}>
+      <instancedMesh ref={stripeRef} args={[null, null, stripeMatrices.length]} visible={!sil}>
         <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color={sil ? '#ffffff' : '#d8d4c8'} roughness={wet ? 0.35 : 0.7} />
+        <meshStandardMaterial color="#d8d4c8" roughness={wet ? 0.35 : 0.7} />
       </instancedMesh>
 
       {/* Start/Finish gantry */}
@@ -294,23 +310,23 @@ function GrayboxEnvironment({ track, city, effects }) {
 
   return (
     <group>
-      <instancedMesh ref={buildRef} args={[null, null, buildingMatrices.length]} castShadow receiveShadow>
+      <instancedMesh ref={buildRef} args={[null, null, buildingMatrices.length]} castShadow={!sil} receiveShadow={!sil}>
         <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color={sil ? '#0f0f0f' : '#ffffff'} roughness={0.86} />
+        {sil ? <meshBasicMaterial color="#101010" toneMapped={false} /> : <meshStandardMaterial color="#ffffff" roughness={0.86} />}
       </instancedMesh>
       {lamps.map((l, i) => (
         <group key={i} position={[l.pos[0], 0, l.pos[2]]} rotation-y={l.yaw}>
-          <mesh position-y={city.lampHeight * 0.5} castShadow>
+          <mesh position-y={city.lampHeight * 0.5} castShadow={!sil}>
             <cylinderGeometry args={[0.09, 0.14, city.lampHeight, 8]} />
-            <meshStandardMaterial color={sil ? '#000000' : '#2a2e38'} roughness={0.6} metalness={0.8} />
+            {sil ? <meshBasicMaterial color="#101010" toneMapped={false} /> : <meshStandardMaterial color="#2a2e38" roughness={0.6} metalness={0.8} />}
           </mesh>
           <mesh position={[-l.side * 0.9, city.lampHeight, 0]}>
             <boxGeometry args={[1.8, 0.14, 0.24]} />
-            <meshStandardMaterial color={sil ? '#000000' : '#2a2e38'} roughness={0.6} metalness={0.8} />
+            {sil ? <meshBasicMaterial color="#101010" toneMapped={false} /> : <meshStandardMaterial color="#2a2e38" roughness={0.6} metalness={0.8} />}
           </mesh>
           <mesh position={[-l.side * 1.65, city.lampHeight - 0.1, 0]}>
             <boxGeometry args={[0.45, 0.12, 0.28]} />
-            <meshBasicMaterial color={sil ? '#000000' : city.lampColor} toneMapped={false} />
+            <meshBasicMaterial color={sil ? '#101010' : city.lampColor} toneMapped={false} />
           </mesh>
         </group>
       ))}
@@ -324,37 +340,45 @@ function StartGantry({ track, city, sil, nightOn }) {
   const hw = track.halfWidth + 1.0;
   return (
     <group position={[start.x, 0, start.z]} rotation-y={yaw}>
-      <mesh position={[-hw, 3.6, 0]} castShadow>
+      <mesh position={[-hw, 3.6, 0]} castShadow={!sil}>
         <boxGeometry args={[0.8, 7.2, 0.8]} />
-        <meshStandardMaterial color={sil ? '#000000' : '#252932'} roughness={0.5} metalness={0.65} />
+        {sil ? <meshBasicMaterial color="#101010" toneMapped={false} /> : <meshStandardMaterial color="#252932" roughness={0.5} metalness={0.65} />}
       </mesh>
-      <mesh position={[hw, 3.6, 0]} castShadow>
+      <mesh position={[hw, 3.6, 0]} castShadow={!sil}>
         <boxGeometry args={[0.8, 7.2, 0.8]} />
-        <meshStandardMaterial color={sil ? '#000000' : '#252932'} roughness={0.5} metalness={0.65} />
+        {sil ? <meshBasicMaterial color="#101010" toneMapped={false} /> : <meshStandardMaterial color="#252932" roughness={0.5} metalness={0.65} />}
       </mesh>
-      <mesh position={[0, 6.7, 0]} castShadow>
+      <mesh position={[0, 6.7, 0]} castShadow={!sil}>
         <boxGeometry args={[hw * 2 + 1.2, 1.4, 0.7]} />
-        <meshStandardMaterial color={sil ? '#000000' : '#181c24'} roughness={0.45} metalness={0.5} />
+        {sil ? <meshBasicMaterial color="#101010" toneMapped={false} /> : <meshStandardMaterial color="#181c24" roughness={0.45} metalness={0.5} />}
       </mesh>
       <mesh position={[0, 6.7, 0.37]}>
         <planeGeometry args={[hw * 1.65, 0.82]} />
-        <meshStandardMaterial
-          color={sil ? '#000000' : city.accentNeon[0]}
-          emissive={sil ? '#000000' : city.accentNeon[0]}
-          emissiveIntensity={nightOn ? 2.4 : 0.4}
-          toneMapped={false}
-        />
+        {sil ? (
+          <meshBasicMaterial color="#101010" toneMapped={false} />
+        ) : (
+          <meshStandardMaterial
+            color={city.accentNeon[0]}
+            emissive={city.accentNeon[0]}
+            emissiveIntensity={nightOn ? 2.4 : 0.4}
+            toneMapped={false}
+          />
+        )}
       </mesh>
       <mesh position={[0, 6.7, -0.37]} rotation-y={Math.PI}>
         <planeGeometry args={[hw * 1.65, 0.82]} />
-        <meshStandardMaterial
-          color={sil ? '#000000' : city.accentNeon[0]}
-          emissive={sil ? '#000000' : city.accentNeon[0]}
-          emissiveIntensity={nightOn ? 2.4 : 0.4}
-          toneMapped={false}
-        />
+        {sil ? (
+          <meshBasicMaterial color="#101010" toneMapped={false} />
+        ) : (
+          <meshStandardMaterial
+            color={city.accentNeon[0]}
+            emissive={city.accentNeon[0]}
+            emissiveIntensity={nightOn ? 2.4 : 0.4}
+            toneMapped={false}
+          />
+        )}
       </mesh>
-      {Array.from({ length: 12 }, (_, i) => (
+      {!sil && Array.from({ length: 12 }, (_, i) => (
         <mesh key={i} position={[-track.halfWidth + 0.7 + i * ((track.halfWidth * 2) / 12), 0.03, 0]} rotation-x={-Math.PI / 2}>
           <planeGeometry args={[(track.halfWidth * 2) / 12 - 0.06, 1.4]} />
           <meshStandardMaterial color={i % 2 === 0 ? '#f1f5f9' : '#0f172a'} roughness={0.7} />
@@ -393,17 +417,17 @@ function GrayboxCar({ carRef, initial, effects }) {
     if (rr.current) rr.current.children[0].rotation.x = spin;
   });
 
-  const bm = sil ? '#050505' : initial.c;
+  const bm = sil ? '#040404' : initial.c;
   return (
     <group ref={root} position={[initial.x, 0, initial.z]} rotation-y={initial.y}>
       <group ref={body}>
-        <mesh position={[0, 0.56, 0]} castShadow receiveShadow><boxGeometry args={[1.9, 0.62, 4.25]} /><meshStandardMaterial color={bm} roughness={0.45} /></mesh>
-        <mesh position={[0, 1.08, -0.2]} castShadow receiveShadow><boxGeometry args={[1.56, 0.48, 2.05]} /><meshStandardMaterial color={sil ? '#050505' : '#141923'} roughness={0.2} /></mesh>
-        <mesh position={[0, 1.06, -1.96]} castShadow><boxGeometry args={[1.76, 0.08, 0.34]} /><meshStandardMaterial color={sil ? '#050505' : '#11151d'} roughness={0.4} /></mesh>
-        <mesh position={[-0.64, 0.62, 2.135]}><boxGeometry args={[0.38, 0.16, 0.04]} /><meshBasicMaterial color={sil ? '#050505' : '#ffe8c4'} toneMapped={false} /></mesh>
-        <mesh position={[0.64, 0.62, 2.135]}><boxGeometry args={[0.38, 0.16, 0.04]} /><meshBasicMaterial color={sil ? '#050505' : '#ffe8c4'} toneMapped={false} /></mesh>
-        <mesh position={[-0.64, 0.62, -2.135]}><boxGeometry args={[0.42, 0.16, 0.04]} /><meshBasicMaterial color={sil ? '#050505' : '#ff2d46'} toneMapped={false} /></mesh>
-        <mesh position={[0.64, 0.62, -2.135]}><boxGeometry args={[0.42, 0.16, 0.04]} /><meshBasicMaterial color={sil ? '#050505' : '#ff2d46'} toneMapped={false} /></mesh>
+        <mesh position={[0, 0.56, 0]} castShadow={!sil} receiveShadow={!sil}><boxGeometry args={[1.9, 0.62, 4.25]} />{sil ? <meshBasicMaterial color={bm} toneMapped={false} /> : <meshStandardMaterial color={bm} roughness={0.45} />}</mesh>
+        <mesh position={[0, 1.08, -0.2]} castShadow={!sil} receiveShadow={!sil}><boxGeometry args={[1.56, 0.48, 2.05]} />{sil ? <meshBasicMaterial color="#040404" toneMapped={false} /> : <meshStandardMaterial color="#141923" roughness={0.2} />}</mesh>
+        <mesh position={[0, 1.06, -1.96]} castShadow={!sil}><boxGeometry args={[1.76, 0.08, 0.34]} />{sil ? <meshBasicMaterial color="#040404" toneMapped={false} /> : <meshStandardMaterial color="#11151d" roughness={0.4} />}</mesh>
+        <mesh position={[-0.64, 0.62, 2.135]}><boxGeometry args={[0.38, 0.16, 0.04]} /><meshBasicMaterial color={sil ? '#040404' : '#ffe8c4'} toneMapped={false} /></mesh>
+        <mesh position={[0.64, 0.62, 2.135]}><boxGeometry args={[0.38, 0.16, 0.04]} /><meshBasicMaterial color={sil ? '#040404' : '#ffe8c4'} toneMapped={false} /></mesh>
+        <mesh position={[-0.64, 0.62, -2.135]}><boxGeometry args={[0.42, 0.16, 0.04]} /><meshBasicMaterial color={sil ? '#040404' : '#ff2d46'} toneMapped={false} /></mesh>
+        <mesh position={[0.64, 0.62, -2.135]}><boxGeometry args={[0.42, 0.16, 0.04]} /><meshBasicMaterial color={sil ? '#040404' : '#ff2d46'} toneMapped={false} /></mesh>
       </group>
       {[
         { ref: fl, p: [-0.94, 0.36, 1.32] },
@@ -412,7 +436,7 @@ function GrayboxCar({ carRef, initial, effects }) {
         { ref: rr, p: [0.94, 0.36, -1.32] },
       ].map((w, i) => (
         <group key={i} ref={w.ref} position={w.p}>
-          <mesh rotation-z={Math.PI / 2} castShadow><cylinderGeometry args={[0.36, 0.36, 0.28, 16]} /><meshStandardMaterial color={sil ? '#050505' : '#0a0a0b'} roughness={0.92} /></mesh>
+          <mesh rotation-z={Math.PI / 2} castShadow={!sil}><cylinderGeometry args={[0.36, 0.36, 0.28, 16]} />{sil ? <meshBasicMaterial color="#040404" toneMapped={false} /> : <meshStandardMaterial color="#0a0a0b" roughness={0.92} />}</mesh>
         </group>
       ))}
     </group>
@@ -429,10 +453,18 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
   const smoothPos2 = useRef(new THREE.Vector3(-2, 4, 8));
   const smoothLook2 = useRef(new THREE.Vector3(0, 1.1, -18));
   const smoothVel2 = useRef(new THREE.Vector3());
+  const snapRef = useRef(true);
+  const snapRef2 = useRef(true);
   const trauma = useRef(0);
   const lastHit = useRef(0);
   const fixedCam = useRef(null);
   const perfRef = useRef({ frames: 0, accMs: 0, lastPush: performance.now(), lastFrame: performance.now() });
+
+  // Snap chase camera straight behind hero car on mount and whenever the city changes.
+  useEffect(() => {
+    snapRef.current = true;
+    snapRef2.current = true;
+  }, [cityId]);
 
   // Accumulate renderer stats across all composer passes for the whole frame
   useEffect(() => {
@@ -461,7 +493,7 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
     return () => { delete window.__DRIFT_DEBUG__; };
   }, [gl, carsRef, setEffects, setCity]);
 
-  const updateChaseCam = (cam, targetCar, posVec, lookVec, velVec, dt, w, h, packMode, shakeAmt) => {
+  const updateChaseCam = (cam, targetCar, posVec, lookVec, velVec, dt, w, h, packMode, shakeAmt, snapFlag) => {
     const yaw = targetCar.y || 0;
     const fx = Math.sin(yaw);
     const fz = Math.cos(yaw);
@@ -479,7 +511,16 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
     const desiredLookX = targetCar.x + fx * lookAhead;
     const desiredLookZ = targetCar.z + fz * lookAhead;
 
-    if (effects.cameraSpring && velVec) {
+    const fovScale = reduced ? 0.45 : 1;
+    const targetFov = effects.fovKick ? 55 + (speedRatio * 15 + ((targetCar.bt || 0) > 0 ? 6 : 0)) * fovScale : 55;
+
+    if (snapFlag && snapFlag.current) {
+      posVec.set(desiredPosX, height, desiredPosZ);
+      lookVec.set(desiredLookX, 1.15, desiredLookZ);
+      if (velVec) velVec.set(0, 0, 0);
+      cam.fov = targetFov;
+      snapFlag.current = false;
+    } else if (effects.cameraSpring && velVec) {
       // Damped spring follow (position + velocity state)
       const sdt = Math.min(0.033, dt);
       const kS = 38, kD = 12.5;
@@ -489,20 +530,23 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
       posVec.x += velVec.x * sdt;
       posVec.y += velVec.y * sdt;
       posVec.z += velVec.z * sdt;
+      const lLerp = 1 - Math.exp(-12 * dt);
+      lookVec.x += (desiredLookX - lookVec.x) * lLerp;
+      lookVec.y += (1.15 - lookVec.y) * lLerp;
+      lookVec.z += (desiredLookZ - lookVec.z) * lLerp;
+      cam.fov += (targetFov - cam.fov) * Math.min(1, dt * 6);
     } else {
       const pLerp = 1 - Math.exp(-7.5 * dt);
       posVec.x += (desiredPosX - posVec.x) * pLerp;
       posVec.y += (height - posVec.y) * pLerp;
       posVec.z += (desiredPosZ - posVec.z) * pLerp;
+      const lLerp = 1 - Math.exp(-12 * dt);
+      lookVec.x += (desiredLookX - lookVec.x) * lLerp;
+      lookVec.y += (1.15 - lookVec.y) * lLerp;
+      lookVec.z += (desiredLookZ - lookVec.z) * lLerp;
+      cam.fov += (targetFov - cam.fov) * Math.min(1, dt * 6);
     }
-    const lLerp = 1 - Math.exp(-12 * dt);
-    lookVec.x += (desiredLookX - lookVec.x) * lLerp;
-    lookVec.y += (1.15 - lookVec.y) * lLerp;
-    lookVec.z += (desiredLookZ - lookVec.z) * lLerp;
 
-    const fovScale = reduced ? 0.45 : 1;
-    const targetFov = effects.fovKick ? 55 + (speedRatio * 15 + ((targetCar.bt || 0) > 0 ? 6 : 0)) * fovScale : 55;
-    cam.fov += (targetFov - cam.fov) * Math.min(1, dt * 6);
     cam.aspect = Math.max(0.2, w / Math.max(1, h));
     cam.updateProjectionMatrix();
 
@@ -564,11 +608,11 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
     } else if (isSplit) {
       const half = Math.floor(w / 2);
       gl.setScissorTest(true);
-      updateChaseCam(camera, humans[0], smoothPos.current, smoothLook.current, smoothVel.current, dt, half, h, false, shakeAmt);
+      updateChaseCam(camera, humans[0], smoothPos.current, smoothLook.current, smoothVel.current, dt, half, h, false, shakeAmt, snapRef);
       gl.setViewport(0, 0, half, h);
       gl.setScissor(0, 0, half, h);
       gl.render(scene, camera);
-      updateChaseCam(cam2, humans[1], smoothPos2.current, smoothLook2.current, smoothVel2.current, dt, w - half, h, false, shakeAmt);
+      updateChaseCam(cam2, humans[1], smoothPos2.current, smoothLook2.current, smoothVel2.current, dt, w - half, h, false, shakeAmt, snapRef2);
       gl.setViewport(half, 0, w - half, h);
       gl.setScissor(half, 0, w - half, h);
       gl.render(scene, cam2);
@@ -576,7 +620,7 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
     } else {
       const target = humans.length === 1 ? humans[0] : (all.find((c) => c.rk === 1) || all[0]);
       if (target) {
-        updateChaseCam(camera, target, smoothPos.current, smoothLook.current, smoothVel.current, dt, w, h, humans.length > 2, shakeAmt);
+        updateChaseCam(camera, target, smoothPos.current, smoothLook.current, smoothVel.current, dt, w, h, humans.length > 2, shakeAmt, snapRef);
       }
       if (!useComposer) {
         gl.setScissorTest(false);
@@ -662,14 +706,58 @@ function FollowShadowLight({ carsRef, preset, sunColor, sunIntensity, shadows, s
   );
 }
 
+class EnvErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidUpdate(prevProps) {
+    if (prevProps.files !== this.props.files && this.state.failed) {
+      this.setState({ failed: false });
+    }
+  }
+  render() {
+    if (this.state.failed) {
+      return (
+        <Suspense fallback={null}>
+          <Environment files={this.props.fallback} environmentIntensity={this.props.environmentIntensity} />
+        </Suspense>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects, onMetrics, onCityChange, isSplit, audioRef }) {
   const track = useMemo(() => getTrack(cityId), [cityId]);
   const city = useMemo(() => getCityConfig(cityId), [cityId]);
   const textures = useDriftTextures(cityId);
+  const vehicleTextures = useVehicleTextures();
   const contactTex = useContactShadowTexture();
   const softTex = useSoftParticleTexture();
   const quality = getQuality(effects);
-  const lampList = useMemo(() => buildLampPositions(track, city), [track, city]);
+  const lampList = useMemo(() => {
+    const out = [];
+    const count = Math.floor(track.length / city.lampSpacing);
+    // Exact bulb tip offsets from blender-city street-props.glb (Three.js Y-up local coords)
+    const armReach = city.id === 'london' ? 0.0 : city.id === 'tokyo' ? 2.12 : 1.55;
+    const ly = city.id === 'london' ? 5.72 : city.id === 'tokyo' ? 7.22 : 6.04;
+    for (let i = 0; i < count; i++) {
+      const p = sampleAtS(track, i * city.lampSpacing);
+      for (const side of [-1, 1]) {
+        const lat = side * (track.halfWidth + 1.35);
+        out.push(new THREE.Vector3(
+          p.x + p.rx * lat - side * p.rx * armReach,
+          ly,
+          p.z + p.rz * lat - side * p.rz * armReach
+        ));
+      }
+    }
+    return out;
+  }, [track, city]);
 
   // Prompt 27: optional automatic day/night cycle rotates the time preset
   const [cycleIdx, setCycleIdx] = useState(0);
@@ -693,19 +781,26 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
 
   const sunColor = preset === 'golden' ? '#FFB060' : preset === 'dusk' ? '#FF8A5C' : effects.nightLights ? '#a6c2ff' : '#fff4e5';
   const sunIntensity = effects.nightLights && preset === 'night'
-    ? 0.92
+    ? 0.58
     : preset === 'golden'
     ? 2.8
     : preset === 'overcast'
     ? 0.9
-    : 1.7;
+    : 1.5;
   const envInt = effects.nightLights && preset === 'night'
-    ? 0.55
+    ? 0.44
     : preset === 'golden'
     ? 0.6
     : preset === 'overcast'
     ? 0.68
     : 0.48;
+  const hdrFile = preset === 'golden'
+    ? '/env/golden.hdr'
+    : preset === 'overcast'
+    ? '/env/overcast.hdr'
+    : cityId === 'tokyo'
+    ? '/env/tokyo_night.hdr'
+    : '/env/kolkata_night.hdr';
 
   const useComposer = !isSplit && !effects.silhouetteMode && (
     effects.bloom || effects.filmGrade || effects.volumetricFog || effects.motionBlur
@@ -740,9 +835,9 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
         <>
           <hemisphereLight
             args={[
-              preset === 'golden' ? '#A9C8FF' : '#6588c9',
-              preset === 'golden' ? '#9A7040' : '#3a2b20',
-              effects.nightLights && preset === 'night' ? 1.15 : 0.9,
+              preset === 'golden' ? '#A9C8FF' : '#4a689e',
+              preset === 'golden' ? '#9A7040' : '#2d1f18',
+              effects.nightLights && preset === 'night' ? 0.62 : 0.9,
             ]}
           />
           <FollowShadowLight
@@ -757,9 +852,11 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
       )}
 
       {effects.hdri && !sil && (
-        <Suspense fallback={null}>
-          <Environment files="/env/night.hdr" environmentIntensity={envInt} />
-        </Suspense>
+        <EnvErrorBoundary files={hdrFile} fallback="/env/night.hdr" environmentIntensity={envInt}>
+          <Suspense fallback={null}>
+            <Environment files={hdrFile} environmentIntensity={envInt} />
+          </Suspense>
+        </EnvErrorBoundary>
       )}
 
       <TrackSurface track={track} city={city} effects={effects} textures={textures} />
@@ -771,12 +868,13 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
           <GrayboxEnvironment track={track} city={city} effects={effects} />
         )}
 
-        {cars.map((c, idx) => {
+        {cars.map((c) => {
           let ref = carRefMap.current.get(c.id);
           if (!ref) {
             ref = { current: { ...c } };
             carRefMap.current.set(c.id, ref);
           }
+          const heroId = (cars.find((car) => !car.ai) || cars[0] || {}).id;
           return effects.blenderModels ? (
             <BlenderCar
               key={c.id}
@@ -785,7 +883,9 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
               effects={effects}
               city={city}
               contactTex={contactTex}
-              isHero={idx === 0 || !c.ai}
+              vehicleTextures={vehicleTextures}
+              isHero={c.id === heroId || !c.ai}
+              isTaxi={city.id === 'kolkata' && c.id === heroId}
             />
           ) : (
             <GrayboxCar key={c.id} carRef={ref} initial={c} effects={effects} />

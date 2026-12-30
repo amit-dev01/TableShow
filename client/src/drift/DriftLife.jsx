@@ -1,17 +1,50 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
+import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { sampleAtS } from './tracks.js';
+import { mergeByMaterial } from './DriftModels.jsx';
 
-// Prompt 35: ambient city traffic — slow civilian cars looping the track in the outer lanes.
-// 4 instanced meshes total (body, cabin, headlights, taillights) = 4 draw calls.
+// Prompt 35: ambient city traffic using sculpted drift-coupe.glb merged into instanced parts (~12 draw calls total, zero boxes!).
 export function AmbientTraffic({ track, city, enabled, quality = 'high' }) {
+  const { scene: coupeRaw } = useGLTF('/models/drift/drift-coupe.glb');
   const COUNT = quality === 'low' ? 3 : 5;
-  const bodyRef = useRef(), cabinRef = useRef(), headRef = useRef(), tailRef = useRef();
+  const partRefs = useRef([]);
+
+  const { parts, mats } = useMemo(() => {
+    const merged = mergeByMaterial(coupeRaw, { preserveUV: true });
+    const created = [];
+    const mapped = merged.map((p) => {
+      const n = p.matName;
+      let mat = null;
+      if (n.startsWith('CarPaint')) {
+        mat = new THREE.MeshPhysicalMaterial({ color: '#ffffff', metalness: 0.0, roughness: 0.30, clearcoat: 0.85, clearcoatRoughness: 0.1 });
+      } else if (n.startsWith('CarGlass')) {
+        mat = new THREE.MeshStandardMaterial({ color: '#0c1420', roughness: 0.08, metalness: 0.3 });
+      } else if (n.startsWith('HeadlightBulb')) {
+        mat = new THREE.MeshBasicMaterial({ color: '#fff1d0', toneMapped: false });
+      } else if (n.startsWith('TaillightBulb')) {
+        mat = new THREE.MeshBasicMaterial({ color: '#ff2b3c', toneMapped: false });
+      } else if (n.startsWith('CarTyre')) {
+        mat = new THREE.MeshStandardMaterial({ color: '#0a0a0b', roughness: 0.92 });
+      } else if (n.startsWith('CarRim') || n.startsWith('CarChrome') || n.startsWith('CarExhaust')) {
+        mat = new THREE.MeshStandardMaterial({ color: '#c8cdd6', metalness: 0.9, roughness: 0.25 });
+      } else {
+        mat = new THREE.MeshStandardMaterial({ color: '#181c24', roughness: 0.7 });
+      }
+      created.push(mat);
+      return { matName: n, geometry: p.geometry, material: mat };
+    });
+    return { parts: mapped, mats: created };
+  }, [coupeRaw]);
+
+  useEffect(() => () => {
+    parts.forEach((p) => p.geometry.dispose());
+    mats.forEach((m) => m.dispose());
+  }, [parts, mats]);
 
   const cars = useMemo(() => {
-    const palette = ['#d6d3d1', '#334155', '#b91c1c', '#0f766e', '#a16207', '#1d4ed8', '#e2e8f0'];
-    // Keep civilian traffic near the kerbs and well ahead of the start grid
+    const palette = ['#cbd5e1', '#334155', '#a62632', '#0f766e', '#b45309', '#1d4ed8', '#e2e8f0'];
     return Array.from({ length: COUNT }, (_, i) => ({
       s: (70 + (i / COUNT) * track.length * 0.82 + (i * 37) % 40) % track.length,
       lane: i % 2 === 0 ? -5.7 : 5.7,
@@ -21,87 +54,98 @@ export function AmbientTraffic({ track, city, enabled, quality = 'high' }) {
   }, [track, COUNT]);
 
   const tmp = useMemo(() => ({
-    base: new THREE.Matrix4(), local: new THREE.Matrix4(), out: new THREE.Matrix4(),
-    pos: new THREE.Vector3(), quat: new THREE.Quaternion(), scl: new THREE.Vector3(), eul: new THREE.Euler(),
+    mat: new THREE.Matrix4(),
+    pos: new THREE.Vector3(), quat: new THREE.Quaternion(), scl: new THREE.Vector3(1, 1, 1), eul: new THREE.Euler(),
   }), []);
 
   useEffect(() => {
-    if (bodyRef.current) {
-      cars.forEach((c, i) => bodyRef.current.setColorAt(i, new THREE.Color(c.color)));
-      if (bodyRef.current.instanceColor) bodyRef.current.instanceColor.needsUpdate = true;
+    for (let p = 0; p < parts.length; p++) {
+      if (!parts[p].matName.startsWith('CarPaint')) continue;
+      const mesh = partRefs.current[p];
+      if (!mesh) continue;
+      cars.forEach((c, i) => mesh.setColorAt(i, new THREE.Color(c.color)));
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
-  }, [cars]);
+  }, [parts, cars]);
 
   useFrame((_, rawDt) => {
     if (!enabled) return;
     const dt = Math.min(0.05, rawDt);
-    const body = bodyRef.current, cabin = cabinRef.current, head = headRef.current, tail = tailRef.current;
-    if (!body || !cabin || !head || !tail) return;
-
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
       c.s = (c.s + c.speed * dt) % track.length;
-      const p = sampleAtS(track, c.s);
-      const yaw = Math.atan2(p.tx, p.tz);
-      tmp.pos.set(p.x + p.rx * c.lane, 0, p.z + p.rz * c.lane);
+      const sp = sampleAtS(track, c.s);
+      const yaw = Math.atan2(sp.tx, sp.tz);
+      tmp.pos.set(sp.x + sp.rx * c.lane, 0, sp.z + sp.rz * c.lane);
       tmp.eul.set(0, yaw, 0);
       tmp.quat.setFromEuler(tmp.eul);
-      tmp.scl.set(1, 1, 1);
-      tmp.base.compose(tmp.pos, tmp.quat, tmp.scl);
-
-      const put = (mesh, ox, oy, oz, sx, sy, sz) => {
-        tmp.pos.set(ox, oy, oz);
-        tmp.quat.identity();
-        tmp.scl.set(sx, sy, sz);
-        tmp.local.compose(tmp.pos, tmp.quat, tmp.scl);
-        tmp.out.multiplyMatrices(tmp.base, tmp.local);
-        mesh.setMatrixAt(i, tmp.out);
-      };
-      put(body, 0, 0.56, 0, 1.78, 0.55, 4.1);
-      put(cabin, 0, 1.0, -0.15, 1.5, 0.46, 1.9);
-      put(head, 0, 0.62, 2.07, 1.45, 0.09, 0.06);
-      put(tail, 0, 0.66, -2.07, 1.5, 0.08, 0.06);
+      tmp.mat.compose(tmp.pos, tmp.quat, tmp.scl);
+      for (let p = 0; p < parts.length; p++) {
+        const m = partRefs.current[p];
+        if (m) m.setMatrixAt(i, tmp.mat);
+      }
     }
-    body.instanceMatrix.needsUpdate = true;
-    cabin.instanceMatrix.needsUpdate = true;
-    head.instanceMatrix.needsUpdate = true;
-    tail.instanceMatrix.needsUpdate = true;
+    for (let p = 0; p < parts.length; p++) {
+      const m = partRefs.current[p];
+      if (m) m.instanceMatrix.needsUpdate = true;
+    }
   });
 
   if (!enabled) return null;
   return (
     <group>
-      <instancedMesh ref={bodyRef} args={[null, null, COUNT]} frustumCulled={false} castShadow>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#ffffff" roughness={0.42} metalness={0.35} />
-      </instancedMesh>
-      <instancedMesh ref={cabinRef} args={[null, null, COUNT]} frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#0f172a" roughness={0.12} metalness={0.5} />
-      </instancedMesh>
-      <instancedMesh ref={headRef} args={[null, null, COUNT]} frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshBasicMaterial color="#fff1d0" toneMapped={false} />
-      </instancedMesh>
-      <instancedMesh ref={tailRef} args={[null, null, COUNT]} frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshBasicMaterial color="#ff3344" toneMapped={false} />
-      </instancedMesh>
+      {parts.map((part, p) => (
+        <instancedMesh
+          key={part.matName}
+          ref={(el) => { partRefs.current[p] = el; }}
+          args={[part.geometry, undefined, COUNT]}
+          material={part.material}
+          frustumCulled={false}
+          castShadow={part.matName.startsWith('CarPaint')}
+        />
+      ))}
     </group>
   );
 }
 
-// Prompts 14 / 35 / 42: procedural walking crowd on the sidewalks.
-// Simple readable human proportions (head / torso / swinging legs), idle sway for groups,
-// umbrellas pop open in rain or snow, all animated with walk-cycle phase offsets.
-// 5 instanced meshes total = 5 draw calls for the whole crowd.
+// Prompts 14 / 35 / 42: articulated sidewalk crowd with natural limb pivots.
+// Shoulder-pivoted swinging arms, hip-pivoted legs, coats, heads + hair caps,
+// and dark translucent umbrellas with subtle sway in rain or snow.
+// 9 instanced meshes total for the whole crowd.
 export function SidewalkCrowd({ track, city, enabled, weatherOn, quality = 'high' }) {
   const COUNT = quality === 'low' ? 14 : quality === 'medium' ? 24 : 32;
-  const torsoRef = useRef(), headRef = useRef(), legLRef = useRef(), legRRef = useRef(), umbRef = useRef();
+  const torsoRef = useRef(), shoulderRef = useRef(), headRef = useRef(), hairRef = useRef();
+  const armLRef = useRef(), armRRef = useRef(), legLRef = useRef(), legRRef = useRef();
+  const umbRef = useRef(), shaftRef = useRef();
+
+  // Joint-pivoted geometries so arms swing from shoulders and legs swing from hips.
+  const geos = useMemo(() => {
+    const coat = new THREE.CylinderGeometry(0.18, 0.23, 0.68, 8);
+    const shoulders = new THREE.CapsuleGeometry(0.13, 0.22, 4, 8);
+    shoulders.rotateZ(Math.PI / 2);
+    const arm = new THREE.CylinderGeometry(0.048, 0.038, 0.56, 6);
+    arm.translate(0, -0.26, 0);
+    const leg = new THREE.CylinderGeometry(0.068, 0.052, 0.80, 6);
+    leg.translate(0, -0.40, 0);
+    const head = new THREE.SphereGeometry(0.115, 10, 8);
+    const hair = new THREE.SphereGeometry(0.122, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.56);
+    // Curved translucent umbrella canopy (dome segment instead of sharp cone)
+    const umb = new THREE.SphereGeometry(0.58, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.36);
+    umb.scale(1, 0.58, 1);
+    const shaft = new THREE.CylinderGeometry(0.012, 0.012, 0.86, 5);
+    return { coat, shoulders, arm, leg, head, hair, umb, shaft };
+  }, []);
+
+  useEffect(() => () => {
+    Object.values(geos).forEach((g) => g.dispose());
+  }, [geos]);
 
   const peds = useMemo(() => {
-    const clothes = ['#c8b6a6', '#334155', '#b45309', '#0e7490', '#6d28d9', '#9f1239', '#475569', '#a16207', '#e2e8f0', '#1e3a8a'];
-    const skin = ['#e8b48c', '#c68863', '#8d5524', '#f1c9a5', '#6b4226'];
+    const coats = ['#2b3440', '#3d332d', '#4a2e2a', '#2d3f3c', '#3c3b48', '#524438', '#1f2937', '#5b3b2c', '#334155', '#4c3845'];
+    const trousers = ['#181d26', '#1e2028', '#23201e', '#1a2430'];
+    const skin = ['#d9a279', '#b87d56', '#8d5524', '#c99068', '#6b4226'];
+    const hairCol = ['#121010', '#1d1612', '#261e1a', '#0e0e10'];
+    const umbCols = ['#141922', '#1d222d', '#241e22', '#182428'];
     const hw = track.halfWidth;
     return Array.from({ length: COUNT }, (_, i) => {
       const side = i % 2 === 0 ? 1 : -1;
@@ -109,17 +153,19 @@ export function SidewalkCrowd({ track, city, enabled, weatherOn, quality = 'high
       return {
         s: (i / COUNT) * track.length + (i * 13) % 20,
         side,
-        lat: side * (hw + 1.35 + ((i * 7) % 10) * 0.3),
+        lat: side * (hw + 1.55 + ((i * 7) % 10) * 0.28),
         dir: idle ? 0 : (i % 4 < 2 ? 1 : -1),
         speed: 0.85 + ((i * 3) % 5) * 0.16,
         phase: (i * 1.7) % 6.28,
         freq: 4.2 + ((i * 5) % 4) * 0.5,
-        scale: 0.92 + ((i * 11) % 5) * 0.035,
+        scale: 0.92 + ((i * 11) % 5) * 0.032,
         yawJitter: ((i * 17) % 9 - 4) * 0.14,
-        cloth: clothes[i % clothes.length],
+        cloth: coats[i % coats.length],
+        trouser: trousers[i % trousers.length],
         skin: skin[i % skin.length],
+        hair: hairCol[i % hairCol.length],
         umb: i % 3 !== 0,
-        umbColor: city.accentNeon[i % city.accentNeon.length],
+        umbColor: umbCols[i % umbCols.length],
       };
     });
   }, [track, city, COUNT]);
@@ -131,10 +177,15 @@ export function SidewalkCrowd({ track, city, enabled, weatherOn, quality = 'high
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     };
     set(torsoRef.current, (p) => p.cloth);
+    set(shoulderRef.current, (p) => p.cloth);
+    set(armLRef.current, (p) => p.cloth);
+    set(armRRef.current, (p) => p.cloth);
     set(headRef.current, (p) => p.skin);
-    set(legLRef.current, (p) => '#1e293b');
-    set(legRRef.current, (p) => '#1e293b');
+    set(hairRef.current, (p) => p.hair);
+    set(legLRef.current, (p) => p.trouser);
+    set(legRRef.current, (p) => p.trouser);
     set(umbRef.current, (p) => p.umbColor);
+    set(shaftRef.current, () => '#1f2329');
   }, [peds]);
 
   const tmp = useMemo(() => ({
@@ -146,9 +197,12 @@ export function SidewalkCrowd({ track, city, enabled, weatherOn, quality = 'high
     if (!enabled) return;
     const dt = Math.min(0.05, rawDt);
     const t = state.clock.elapsedTime;
-    const torso = torsoRef.current, head = headRef.current, legL = legLRef.current, legR = legRRef.current;
-    if (!torso || !head || !legL || !legR) return;
-    const umb = umbRef.current;
+    const torso = torsoRef.current, shoulder = shoulderRef.current;
+    const head = headRef.current, hair = hairRef.current;
+    const armL = armLRef.current, armR = armRRef.current;
+    const legL = legLRef.current, legR = legRRef.current;
+    if (!torso || !shoulder || !head || !hair || !armL || !armR || !legL || !legR) return;
+    const umb = umbRef.current, shaft = shaftRef.current;
 
     for (let i = 0; i < peds.length; i++) {
       const p = peds[i];
@@ -161,8 +215,12 @@ export function SidewalkCrowd({ track, city, enabled, weatherOn, quality = 'high
       const idleYaw = Math.atan2(-p.side * sp.rx, -p.side * sp.rz) + p.yawJitter + Math.sin(t * 0.35 + p.phase) * 0.18;
       const yaw = walking ? walkYaw : idleYaw;
       const cyc = t * p.freq + p.phase;
-      const swing = walking ? Math.sin(cyc) * 0.62 : 0;
-      const bob = walking ? Math.abs(Math.sin(cyc)) * 0.045 : Math.sin(t * 1.1 + p.phase) * 0.015;
+      const legSwing = walking ? Math.sin(cyc) * 0.48 : 0;
+      const armSwing = walking ? Math.sin(cyc) * 0.40 : 0;
+      const bob = walking ? Math.abs(Math.sin(cyc)) * 0.032 : Math.sin(t * 1.1 + p.phase) * 0.01;
+      const umbOpen = weatherOn && p.umb;
+      const umbSwayX = 0.10 + Math.sin(t * 1.4 + p.phase) * 0.04;
+      const umbSwayZ = -0.06 + Math.cos(t * 1.1 + p.phase) * 0.035;
 
       tmp.pos.set(x, 0.16, z);
       tmp.eul.set(0, yaw, 0);
@@ -170,54 +228,79 @@ export function SidewalkCrowd({ track, city, enabled, weatherOn, quality = 'high
       tmp.scl.set(p.scale, p.scale, p.scale);
       tmp.base.compose(tmp.pos, tmp.quat, tmp.scl);
 
-      const put = (mesh, idx, ox, oy, oz, rotX, sx, sy, sz) => {
+      const put = (mesh, ox, oy, oz, rotX, rotZ, sx = 1, sy = 1, sz = 1) => {
         tmp.pos.set(ox, oy + bob, oz);
-        tmp.eul.set(rotX, 0, 0);
+        tmp.eul.set(rotX, 0, rotZ);
         tmp.quat.setFromEuler(tmp.eul);
         tmp.scl.set(sx, sy, sz);
         tmp.local.compose(tmp.pos, tmp.quat, tmp.scl);
         tmp.out.multiplyMatrices(tmp.base, tmp.local);
-        mesh.setMatrixAt(idx, tmp.out);
+        mesh.setMatrixAt(i, tmp.out);
       };
 
-      put(torso, i, 0, 1.18, 0, walking ? 0.06 : 0, 0.44, 0.64, 0.27);
-      put(head, i, 0, 1.64, 0.01, 0, 0.25, 0.27, 0.25);
-      put(legL, i, -0.11, 0.52, 0, swing, 0.15, 0.64, 0.17);
-      put(legR, i, 0.11, 0.52, 0, -swing, 0.15, 0.64, 0.17);
-      if (umb) {
-        const show = weatherOn && p.umb;
-        put(umb, i, 0.12 * p.side, show ? 2.02 : -10, 0.02, 0.12, 1, 1, 1);
+      put(torso, 0, 1.09, 0, walking ? 0.05 : 0, 0, 1, 1, 0.72);
+      put(shoulder, 0, 1.38, 0.01, walking ? 0.05 : 0, 0, 1, 0.85, 0.9);
+      put(head, 0, 1.60, 0.02, 0, 0);
+      put(hair, 0, 1.615, 0.015, -0.15, 0);
+      // Right arm bends forward to hold umbrella upright when raining
+      put(armL, -0.225, 1.36, 0.0, -armSwing, 0.06);
+      put(armR, 0.225, 1.36, 0.0, umbOpen ? -1.35 : armSwing, umbOpen ? -0.10 : -0.06);
+      put(legL, -0.095, 0.80, 0, legSwing, 0);
+      put(legR, 0.095, 0.80, 0, -legSwing, 0);
+      if (umb && shaft) {
+        if (umbOpen) {
+          put(umb, 0.16, 1.78, 0.22, umbSwayX, umbSwayZ);
+          put(shaft, 0.19, 1.66, 0.26, umbSwayX, umbSwayZ);
+        } else {
+          put(umb, 0, -15, 0, 0, 0, 0.01, 0.01, 0.01);
+          put(shaft, 0, -15, 0, 0, 0, 0.01, 0.01, 0.01);
+        }
       }
     }
     torso.instanceMatrix.needsUpdate = true;
+    shoulder.instanceMatrix.needsUpdate = true;
     head.instanceMatrix.needsUpdate = true;
+    hair.instanceMatrix.needsUpdate = true;
+    armL.instanceMatrix.needsUpdate = true;
+    armR.instanceMatrix.needsUpdate = true;
     legL.instanceMatrix.needsUpdate = true;
     legR.instanceMatrix.needsUpdate = true;
     if (umb) umb.instanceMatrix.needsUpdate = true;
+    if (shaft) shaft.instanceMatrix.needsUpdate = true;
   });
 
   if (!enabled) return null;
   return (
     <group>
-      <instancedMesh ref={torsoRef} args={[null, null, COUNT]} frustumCulled={false} castShadow>
-        <boxGeometry args={[1, 1, 1]} />
+      <instancedMesh ref={torsoRef} args={[geos.coat, undefined, COUNT]} frustumCulled={false} castShadow>
         <meshStandardMaterial color="#ffffff" roughness={0.86} />
       </instancedMesh>
-      <instancedMesh ref={headRef} args={[null, null, COUNT]} frustumCulled={false}>
-        <sphereGeometry args={[0.5, 8, 7]} />
-        <meshStandardMaterial color="#ffffff" roughness={0.7} />
+      <instancedMesh ref={shoulderRef} args={[geos.shoulders, undefined, COUNT]} frustumCulled={false}>
+        <meshStandardMaterial color="#ffffff" roughness={0.86} />
       </instancedMesh>
-      <instancedMesh ref={legLRef} args={[null, null, COUNT]} frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#ffffff" roughness={0.88} />
+      <instancedMesh ref={headRef} args={[geos.head, undefined, COUNT]} frustumCulled={false}>
+        <meshStandardMaterial color="#ffffff" roughness={0.68} />
       </instancedMesh>
-      <instancedMesh ref={legRRef} args={[null, null, COUNT]} frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#ffffff" roughness={0.88} />
+      <instancedMesh ref={hairRef} args={[geos.hair, undefined, COUNT]} frustumCulled={false}>
+        <meshStandardMaterial color="#ffffff" roughness={0.92} />
       </instancedMesh>
-      <instancedMesh ref={umbRef} args={[null, null, COUNT]} frustumCulled={false}>
-        <coneGeometry args={[0.62, 0.22, 9]} />
-        <meshStandardMaterial color="#ffffff" roughness={0.5} side={THREE.DoubleSide} />
+      <instancedMesh ref={armLRef} args={[geos.arm, undefined, COUNT]} frustumCulled={false}>
+        <meshStandardMaterial color="#ffffff" roughness={0.86} />
+      </instancedMesh>
+      <instancedMesh ref={armRRef} args={[geos.arm, undefined, COUNT]} frustumCulled={false}>
+        <meshStandardMaterial color="#ffffff" roughness={0.86} />
+      </instancedMesh>
+      <instancedMesh ref={legLRef} args={[geos.leg, undefined, COUNT]} frustumCulled={false}>
+        <meshStandardMaterial color="#ffffff" roughness={0.9} />
+      </instancedMesh>
+      <instancedMesh ref={legRRef} args={[geos.leg, undefined, COUNT]} frustumCulled={false}>
+        <meshStandardMaterial color="#ffffff" roughness={0.9} />
+      </instancedMesh>
+      <instancedMesh ref={umbRef} args={[geos.umb, undefined, COUNT]} frustumCulled={false}>
+        <meshStandardMaterial color="#ffffff" roughness={0.42} transparent opacity={0.86} side={THREE.DoubleSide} />
+      </instancedMesh>
+      <instancedMesh ref={shaftRef} args={[geos.shaft, undefined, COUNT]} frustumCulled={false}>
+        <meshStandardMaterial color="#ffffff" roughness={0.4} metalness={0.6} />
       </instancedMesh>
     </group>
   );

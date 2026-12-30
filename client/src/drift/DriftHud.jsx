@@ -69,6 +69,8 @@ export default function DriftHud({
           <button
             className={'drift-tab' + (debugOpen ? ' on' : '')}
             onClick={() => setDebugOpen((v) => !v)}
+            aria-expanded={debugOpen}
+            aria-controls="drift-gfx-panel"
             title="Toggle PDF Graphics Passes & Metrics"
           >
             GFX {metrics ? `${metrics.fps}fps` : ''}
@@ -79,7 +81,7 @@ export default function DriftHud({
         </div>
 
         {debugOpen && (
-          <div className="drift-gfx-panel">
+          <div className="drift-gfx-panel" id="drift-gfx-panel">
             <div className="drift-gfx-metrics">
               <span><b>{metrics ? metrics.ms.toFixed(1) : '--'}</b> ms</span>
               <span><b>{metrics ? metrics.fps : '--'}</b> fps</span>
@@ -140,6 +142,7 @@ export default function DriftHud({
                 <label>Storm {Math.round((effects.stormIntensity ?? 0.65) * 100)}%</label>
                 <input
                   type="range"
+                  aria-label="Storm intensity"
                   min="0"
                   max="1"
                   step="0.05"
@@ -153,6 +156,7 @@ export default function DriftHud({
               <label>Fog {effects.fogDensity.toFixed(3)}</label>
               <input
                 type="range"
+                aria-label="Fog density"
                 min="0"
                 max="0.06"
                 step="0.002"

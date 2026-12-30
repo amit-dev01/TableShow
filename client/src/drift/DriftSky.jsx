@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { DRIFT_SHARED } from './driftState.js';
@@ -137,10 +137,15 @@ const FRAG = `
 
 function presetColors(preset, city) {
   const p = PRESETS[preset] || PRESETS.night;
-  const glow = new THREE.Color(city.fogColor).lerp(new THREE.Color(city.accentNeon[0]), 0.22);
+  const isNight = preset === 'night';
+  const topHex = isNight && city.skyTop ? city.skyTop : p.top;
+  const horizonHex = isNight && city.skyHorizon ? city.skyHorizon : p.horizon;
+  const glow = isNight
+    ? new THREE.Color(city.lampColor || city.fogColor).lerp(new THREE.Color(city.fogColor), 0.58)
+    : new THREE.Color(city.fogColor).lerp(new THREE.Color(city.accentNeon[0]), 0.22);
   return {
-    top: new THREE.Color(p.top),
-    horizon: new THREE.Color(p.horizon),
+    top: new THREE.Color(topHex),
+    horizon: new THREE.Color(horizonHex),
     ground: new THREE.Color(p.ground),
     sunColor: new THREE.Color(p.sunColor),
     cloudLit: new THREE.Color(p.cloudLit),
@@ -150,7 +155,7 @@ function presetColors(preset, city) {
     sunSize: p.sunSize,
     stars: p.stars,
     clouds: p.clouds,
-    glowAmt: p.glow,
+    glowAmt: isNight && city.id === 'kolkata' ? 0.62 : p.glow,
     cloudSpeed: p.cloudSpeed,
   };
 }
@@ -158,7 +163,6 @@ function presetColors(preset, city) {
 export default function DriftSky({ city, preset, cycle = false, storm = false, snow = false, reducedMotion = false }) {
   const meshRef = useRef();
   const { camera } = useThree();
-  const blendRef = useRef({ idx: 0, from: presetColors(preset, city) });
 
   const uniforms = useMemo(() => {
     const c = presetColors(preset, city);
@@ -180,7 +184,7 @@ export default function DriftSky({ city, preset, cycle = false, storm = false, s
       uFlash: DRIFT_SHARED.uFlash,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [city]);
+  }, []);
 
   const material = useMemo(() => new THREE.ShaderMaterial({
     vertexShader: VERT,
@@ -192,7 +196,7 @@ export default function DriftSky({ city, preset, cycle = false, storm = false, s
     fog: false,
   }), [uniforms]);
 
-  const scratch = useMemo(() => ({ c: presetColors(preset, city), targetPreset: preset, k: 0 }), []);
+  useEffect(() => () => { material.dispose(); }, [material]);
 
   useFrame((state, rawDt) => {
     const dt = Math.min(0.05, rawDt);
@@ -225,7 +229,6 @@ export default function DriftSky({ city, preset, cycle = false, storm = false, s
     u.uGlow.value += (tc.glowAmt - u.uGlow.value) * k;
     u.uCloudSpeed.value += ((tc.cloudSpeed + (storm ? 1.6 : 0) + (snow ? 0.4 : 0)) - u.uCloudSpeed.value) * k;
     if (reducedMotion) u.uFlash.value = Math.min(u.uFlash.value, 0.12);
-    void scratch;
   });
 
   return (

@@ -31,14 +31,14 @@ export const FOG_UNIFORMS = {
 export function buildLampPositions(track, city) {
   const out = [];
   const count = Math.floor(track.length / city.lampSpacing);
-  const armReach = city.id === 'london' ? 0.0 : city.id === 'tokyo' ? 1.85 : 1.58;
+  const armReach = city.id === 'london' ? 0.0 : city.id === 'tokyo' ? 2.12 : 1.55;
   for (let i = 0; i < count; i++) {
     const p = track.samples[Math.floor((i * city.lampSpacing / track.length) * track.samples.length) % track.samples.length];
     for (const side of [-1, 1]) {
       const lat = side * (track.halfWidth + 1.35);
       const lx = p.x + p.rx * lat - side * p.rx * armReach;
       const lz = p.z + p.rz * lat - side * p.rz * armReach;
-      const ly = city.id === 'london' ? 6.24 : city.id === 'tokyo' ? 7.25 : 6.72;
+      const ly = city.id === 'london' ? 5.72 : city.id === 'tokyo' ? 7.22 : 6.04;
       out.push(new THREE.Vector3(lx, ly, lz));
     }
   }
