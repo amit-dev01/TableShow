@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, MeshReflectorMaterial } from '@react-three/drei';
 import * as THREE from 'three';
@@ -6,9 +6,15 @@ import { getTrack, sampleAtS } from './tracks.js';
 import { getCityConfig } from './cities.js';
 import { useContactShadowTexture, useDriftTextures, useSoftParticleTexture } from './useDriftTextures.js';
 import { BlenderCar, BlenderCityEnvironment } from './DriftModels.jsx';
-import { DriftParticles, PooledStreetLamps, RainSystem } from './DriftAtmosphere.jsx';
+import { DriftParticles, PooledStreetLamps, WeatherSystem } from './DriftAtmosphere.jsx';
 import DriftPostFX from './DriftPostFX.jsx';
+import DriftSky from './DriftSky.jsx';
+import { AmbientTraffic, SidewalkCrowd, AmbientAtmosphere } from './DriftLife.jsx';
+import { buildLampPositions } from './driftState.js';
+import { makeDetailedStandard } from './materialPatches.js';
+import { getQuality } from './effectsConfig.js';
 import { DriftAudio } from './audio.js';
+import './drift-extra.css';
 
 const ROAD_Y = 0;
 
@@ -142,6 +148,22 @@ function TrackSurface({ track, city, effects, textures }) {
   const roadColor = sil ? '#ffffff' : wet ? '#9ea3ad' : pbr ? '#e0e0e0' : city.roadBase;
   const roadRough = wet ? 0.32 : city.roadRoughness;
 
+  // Prompts 15 / 16 / 18: detailed sidewalk & barrier materials (roughness breakup, grime, anti-tile)
+  const detailMat = useMemo(() => makeDetailedStandard({
+    color: pbr ? '#d8d2ca' : city.sidewalk,
+    roughness: wet ? 0.50 : 0.88,
+    map: pbr ? textures.sidewalk.map : null,
+    normalMap: pbr ? textures.sidewalk.normalMap : null,
+    roughnessMap: pbr ? textures.sidewalk.roughnessMap : null,
+  }, effects.roughnessBreakup ? { grime: 0.5, rough: 0.75, scale: 0.16, antiTile: 0.32 } : { grime: 0, rough: 0, scale: 0.16, antiTile: 0 }),
+  [pbr, wet, city.sidewalk, textures, effects.roughnessBreakup]);
+  const barrierMat = useMemo(() => makeDetailedStandard({
+    color: sil ? '#0f0f0f' : city.curbB,
+    roughness: wet ? 0.52 : 0.85,
+  }, effects.roughnessBreakup ? { grime: 0.65, rough: 0.55, scale: 0.2, antiTile: 0 } : { grime: 0, rough: 0, scale: 0.2, antiTile: 0 }),
+  [sil, wet, city.curbB, effects.roughnessBreakup]);
+  useEffect(() => () => { detailMat.dispose(); barrierMat.dispose(); }, [detailMat, barrierMat]);
+
   return (
     <group>
       {/* Distant dark city ground skirt */}
@@ -191,34 +213,18 @@ function TrackSurface({ track, city, effects, textures }) {
 
       {/* Sidewalks */}
       <mesh geometry={leftWalkGeo} receiveShadow>
-        {sil ? <meshBasicMaterial color="#e8e8e8" /> : (
-          <meshStandardMaterial
-            color={pbr ? '#d8d2ca' : city.sidewalk}
-            roughness={wet ? 0.50 : 0.88}
-            map={pbr ? textures.sidewalk.map : null}
-            normalMap={pbr ? textures.sidewalk.normalMap : null}
-            roughnessMap={pbr ? textures.sidewalk.roughnessMap : null}
-          />
-        )}
+        {sil ? <meshBasicMaterial color="#e8e8e8" /> : <primitive object={detailMat} attach="material" />}
       </mesh>
       <mesh geometry={rightWalkGeo} receiveShadow>
-        {sil ? <meshBasicMaterial color="#e8e8e8" /> : (
-          <meshStandardMaterial
-            color={pbr ? '#d8d2ca' : city.sidewalk}
-            roughness={wet ? 0.50 : 0.88}
-            map={pbr ? textures.sidewalk.map : null}
-            normalMap={pbr ? textures.sidewalk.normalMap : null}
-            roughnessMap={pbr ? textures.sidewalk.roughnessMap : null}
-          />
-        )}
+        {sil ? <meshBasicMaterial color="#e8e8e8" /> : <primitive object={detailMat} attach="material" />}
       </mesh>
 
       {/* Barriers */}
       <mesh geometry={leftWallGeo} castShadow receiveShadow>
-        <meshStandardMaterial color={sil ? '#0f0f0f' : city.curbB} roughness={wet ? 0.52 : 0.85} />
+        <primitive object={barrierMat} attach="material" />
       </mesh>
       <mesh geometry={rightWallGeo} castShadow receiveShadow>
-        <meshStandardMaterial color={sil ? '#0f0f0f' : city.curbB} roughness={wet ? 0.52 : 0.85} />
+        <primitive object={barrierMat} attach="material" />
       </mesh>
 
       {/* Center dashed line */}
@@ -419,12 +425,21 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
   const cam2 = useMemo(() => new THREE.PerspectiveCamera(56, 1, 0.2, 520), []);
   const smoothPos = useRef(new THREE.Vector3(2, 4, 8));
   const smoothLook = useRef(new THREE.Vector3(0, 1.1, -18));
+  const smoothVel = useRef(new THREE.Vector3());
   const smoothPos2 = useRef(new THREE.Vector3(-2, 4, 8));
   const smoothLook2 = useRef(new THREE.Vector3(0, 1.1, -18));
+  const smoothVel2 = useRef(new THREE.Vector3());
   const trauma = useRef(0);
   const lastHit = useRef(0);
   const fixedCam = useRef(null);
   const perfRef = useRef({ frames: 0, accMs: 0, lastPush: performance.now(), lastFrame: performance.now() });
+
+  // Accumulate renderer stats across all composer passes for the whole frame
+  useEffect(() => {
+    gl.info.autoReset = false;
+    return () => { gl.info.autoReset = true; };
+  }, [gl]);
+  useFrame(() => { gl.info.reset(); }, -1);
 
   useEffect(() => {
     window.__DRIFT_DEBUG__ = {
@@ -446,42 +461,59 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
     return () => { delete window.__DRIFT_DEBUG__; };
   }, [gl, carsRef, setEffects, setCity]);
 
-  const updateChaseCam = (cam, targetCar, posVec, lookVec, dt, w, h, packMode, shakeAmt) => {
+  const updateChaseCam = (cam, targetCar, posVec, lookVec, velVec, dt, w, h, packMode, shakeAmt) => {
     const yaw = targetCar.y || 0;
     const fx = Math.sin(yaw);
     const fz = Math.cos(yaw);
-    const dist = packMode ? 11.2 : 7.6;
-    const height = packMode ? 4.4 : 2.85;
-    const lookAhead = packMode ? 5.5 : 4.2;
+    const speedRatio = Math.min(1, (targetCar.sp || 0) / 42);
+    const reduced = effects.reducedMotion;
+    const boostPull = (targetCar.bt || 0) > 0 ? 0.75 : 0;
+    // Prompt 38 / 39: camera eases back at speed for a faster, heavier sense of motion
+    const pull = effects.cameraSpring ? speedRatio * 1.15 + boostPull : 0;
+    const dist = (packMode ? 11.2 : 7.6) + pull;
+    const height = (packMode ? 4.4 : 2.85) + pull * 0.22;
+    const lookAhead = (packMode ? 5.5 : 4.2) + speedRatio * 2.2;
 
     const desiredPosX = targetCar.x - fx * dist;
     const desiredPosZ = targetCar.z - fz * dist;
     const desiredLookX = targetCar.x + fx * lookAhead;
     const desiredLookZ = targetCar.z + fz * lookAhead;
 
-    const pLerp = 1 - Math.exp(-7.5 * dt);
-    const lLerp = 1 - Math.exp(-11 * dt);
-    posVec.x += (desiredPosX - posVec.x) * pLerp;
-    posVec.y += (height - posVec.y) * pLerp;
-    posVec.z += (desiredPosZ - posVec.z) * pLerp;
+    if (effects.cameraSpring && velVec) {
+      // Damped spring follow (position + velocity state)
+      const sdt = Math.min(0.033, dt);
+      const kS = 38, kD = 12.5;
+      velVec.x += ((desiredPosX - posVec.x) * kS - velVec.x * kD) * sdt;
+      velVec.y += ((height - posVec.y) * kS - velVec.y * kD) * sdt;
+      velVec.z += ((desiredPosZ - posVec.z) * kS - velVec.z * kD) * sdt;
+      posVec.x += velVec.x * sdt;
+      posVec.y += velVec.y * sdt;
+      posVec.z += velVec.z * sdt;
+    } else {
+      const pLerp = 1 - Math.exp(-7.5 * dt);
+      posVec.x += (desiredPosX - posVec.x) * pLerp;
+      posVec.y += (height - posVec.y) * pLerp;
+      posVec.z += (desiredPosZ - posVec.z) * pLerp;
+    }
+    const lLerp = 1 - Math.exp(-12 * dt);
     lookVec.x += (desiredLookX - lookVec.x) * lLerp;
     lookVec.y += (1.15 - lookVec.y) * lLerp;
     lookVec.z += (desiredLookZ - lookVec.z) * lLerp;
 
-    const speedRatio = Math.min(1, (targetCar.sp || 0) / 42);
-    const targetFov = effects.fovKick ? 55 + speedRatio * 14 + ((targetCar.bt || 0) > 0 ? 6 : 0) : 55;
+    const fovScale = reduced ? 0.45 : 1;
+    const targetFov = effects.fovKick ? 55 + (speedRatio * 15 + ((targetCar.bt || 0) > 0 ? 6 : 0)) * fovScale : 55;
     cam.fov += (targetFov - cam.fov) * Math.min(1, dt * 6);
     cam.aspect = Math.max(0.2, w / Math.max(1, h));
     cam.updateProjectionMatrix();
 
     cam.position.copy(posVec);
-    if (shakeAmt > 0.001) {
+    if (shakeAmt > 0.001 && !reduced) {
       const t = performance.now() * 0.04;
-      cam.position.x += Math.sin(t * 2.3) * shakeAmt * 0.16;
-      cam.position.y += Math.cos(t * 3.1) * shakeAmt * 0.12;
+      cam.position.x += (Math.sin(t * 2.3) + Math.sin(t * 5.7) * 0.5) * shakeAmt * 0.15;
+      cam.position.y += (Math.cos(t * 3.1) + Math.sin(t * 7.3) * 0.4) * shakeAmt * 0.12;
     }
     cam.lookAt(lookVec);
-    if (shakeAmt > 0.001) {
+    if (shakeAmt > 0.001 && !reduced) {
       cam.rotation.z += Math.sin(performance.now() * 0.05) * shakeAmt * 0.025;
     }
   };
@@ -504,10 +536,13 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
       lastHit.current = hero.ha;
     }
     trauma.current = Math.max(0, trauma.current - dt * 1.2); // Prompt 40 decay
-    const shakeAmt = effects.cameraShake ? trauma.current * trauma.current * (effects.shakeScale || 1) : 0;
+    const shakeAmt = effects.cameraShake && !effects.reducedMotion ? trauma.current * trauma.current * (effects.shakeScale || 1) : 0;
 
     if (audioRef.current) {
-      audioRef.current.update(hero, effects.rain, effects.audio);
+      audioRef.current.update(hero, effects.rain, effects.audio, {
+        storm: effects.rain && effects.storm ? (effects.stormIntensity ?? 0.65) : 0,
+        snow: effects.snow,
+      });
     }
 
     const w = size.width;
@@ -529,11 +564,11 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
     } else if (isSplit) {
       const half = Math.floor(w / 2);
       gl.setScissorTest(true);
-      updateChaseCam(camera, humans[0], smoothPos.current, smoothLook.current, dt, half, h, false, shakeAmt);
+      updateChaseCam(camera, humans[0], smoothPos.current, smoothLook.current, smoothVel.current, dt, half, h, false, shakeAmt);
       gl.setViewport(0, 0, half, h);
       gl.setScissor(0, 0, half, h);
       gl.render(scene, camera);
-      updateChaseCam(cam2, humans[1], smoothPos2.current, smoothLook2.current, dt, w - half, h, false, shakeAmt);
+      updateChaseCam(cam2, humans[1], smoothPos2.current, smoothLook2.current, smoothVel2.current, dt, w - half, h, false, shakeAmt);
       gl.setViewport(half, 0, w - half, h);
       gl.setScissor(half, 0, w - half, h);
       gl.render(scene, cam2);
@@ -541,7 +576,7 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
     } else {
       const target = humans.length === 1 ? humans[0] : (all.find((c) => c.rk === 1) || all[0]);
       if (target) {
-        updateChaseCam(camera, target, smoothPos.current, smoothLook.current, dt, w, h, humans.length > 2, shakeAmt);
+        updateChaseCam(camera, target, smoothPos.current, smoothLook.current, smoothVel.current, dt, w, h, humans.length > 2, shakeAmt);
       }
       if (!useComposer) {
         gl.setScissorTest(false);
@@ -558,6 +593,7 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
         calls: gl.info.render.calls,
         tris: gl.info.render.triangles,
         cityId,
+        quality: effects.quality,
       });
       perfRef.current.frames = 0;
       perfRef.current.accMs = 0;
@@ -568,15 +604,81 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
   return null;
 }
 
+// Debug-only frame grabber: reads the canvas right after a rendered frame (avoids compositor waits in headless captures).
+function SnapHelper() {
+  const { gl } = useThree();
+  useFrame(() => {
+    if (typeof window !== 'undefined' && window.__DRIFT_SNAP__) {
+      window.__DRIFT_SNAP__ = false;
+      try {
+        window.__DRIFT_LAST_SNAP__ = gl.domElement.toDataURL('image/jpeg', 0.86);
+      } catch (e) {
+        window.__DRIFT_LAST_SNAP__ = 'ERR ' + (e && e.message);
+      }
+    }
+  }, 3);
+  return null;
+}
+
+// Prompt 22: shadow frustum follows the hero car, keeping near shadows crisp along the whole lap.
+function FollowShadowLight({ carsRef, preset, sunColor, sunIntensity, shadows, shadowSize }) {
+  const lightRef = useRef();
+  const targetRef = useRef();
+  useEffect(() => {
+    if (lightRef.current && targetRef.current) lightRef.current.target = targetRef.current;
+  }, []);
+  useFrame(() => {
+    const light = lightRef.current, target = targetRef.current;
+    if (!light || !target) return;
+    const cars = carsRef.current || [];
+    const hero = (cars[0] && cars[0].current) || null;
+    const hx = hero ? hero.x : 0;
+    const hz = hero ? hero.z : 0;
+    const off = preset === 'golden' ? [52, 24, -40] : preset === 'dusk' ? [44, 34, -30] : [38, 62, 28];
+    light.position.set(hx + off[0], off[1], hz + off[2]);
+    target.position.set(hx, 0, hz);
+    target.updateMatrixWorld();
+  });
+  return (
+    <>
+      <directionalLight
+        ref={lightRef}
+        intensity={sunIntensity}
+        color={sunColor}
+        castShadow={shadows}
+        shadow-mapSize-width={shadowSize}
+        shadow-mapSize-height={shadowSize}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.05}
+        shadow-camera-left={-62}
+        shadow-camera-right={62}
+        shadow-camera-top={62}
+        shadow-camera-bottom={-62}
+        shadow-camera-near={1}
+        shadow-camera-far={240}
+      />
+      <object3D ref={targetRef} />
+    </>
+  );
+}
+
 function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects, onMetrics, onCityChange, isSplit, audioRef }) {
   const track = useMemo(() => getTrack(cityId), [cityId]);
   const city = useMemo(() => getCityConfig(cityId), [cityId]);
   const textures = useDriftTextures(cityId);
   const contactTex = useContactShadowTexture();
   const softTex = useSoftParticleTexture();
+  const quality = getQuality(effects);
+  const lampList = useMemo(() => buildLampPositions(track, city), [track, city]);
 
-  // Time-of-day presets (Prompt 27)
-  const preset = effects.timePreset || 'night';
+  // Prompt 27: optional automatic day/night cycle rotates the time preset
+  const [cycleIdx, setCycleIdx] = useState(0);
+  useEffect(() => {
+    if (!effects.dayNightCycle) return undefined;
+    const id = setInterval(() => setCycleIdx((i) => (i + 1) % 4), 24000);
+    return () => clearInterval(id);
+  }, [effects.dayNightCycle]);
+  const preset = effects.dayNightCycle ? ['night', 'golden', 'dusk', 'overcast'][cycleIdx] : (effects.timePreset || 'night');
   const bg = effects.silhouetteMode
     ? '#ffffff'
     : preset === 'golden'
@@ -605,12 +707,16 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
     ? 0.68
     : 0.48;
 
-  const useComposer = !isSplit && (effects.bloom || effects.filmGrade) && !effects.silhouetteMode;
+  const useComposer = !isSplit && !effects.silhouetteMode && (
+    effects.bloom || effects.filmGrade || effects.volumetricFog || effects.motionBlur
+    || effects.autoExposure || effects.depthOfField || effects.ssao || effects.smaa
+  );
+  const sil = effects.silhouetteMode;
 
   return (
     <>
       <color attach="background" args={[bg]} />
-      {!effects.silhouetteMode && (
+      {!sil && (
         effects.volumetricFog ? (
           <fogExp2 attach="fog" args={[bg, preset === 'golden' ? 0.0058 : effects.fogDensity * 0.30]} />
         ) : (
@@ -618,7 +724,19 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
         )
       )}
 
-      {!effects.silhouetteMode && (
+      {/* Prompt 28: living sky dome with stars, moon/sun, drifting clouds and city glow */}
+      {effects.livingSky && !sil && (
+        <DriftSky
+          city={city}
+          preset={preset}
+          cycle={effects.dayNightCycle}
+          storm={effects.storm}
+          snow={effects.snow}
+          reducedMotion={effects.reducedMotion}
+        />
+      )}
+
+      {!sil && (
         <>
           <hemisphereLight
             args={[
@@ -627,25 +745,18 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
               effects.nightLights && preset === 'night' ? 1.15 : 0.9,
             ]}
           />
-          <directionalLight
-            position={preset === 'golden' ? [60, 22, -45] : [45, 70, 35]}
-            intensity={sunIntensity}
-            color={sunColor}
-            castShadow={effects.shadows}
-            shadow-mapSize-width={2048}
-            shadow-mapSize-height={2048}
-            shadow-bias={-0.0004}
-            shadow-normalBias={0.04}
-            shadow-camera-left={-110}
-            shadow-camera-right={110}
-            shadow-camera-top={110}
-            shadow-camera-bottom={-110}
-            shadow-camera-far={280}
+          <FollowShadowLight
+            carsRef={carsListRef}
+            preset={preset}
+            sunColor={sunColor}
+            sunIntensity={sunIntensity}
+            shadows={effects.shadows}
+            shadowSize={quality.shadowMap}
           />
         </>
       )}
 
-      {effects.hdri && !effects.silhouetteMode && (
+      {effects.hdri && !sil && (
         <Suspense fallback={null}>
           <Environment files="/env/night.hdr" environmentIntensity={envInt} />
         </Suspense>
@@ -682,9 +793,30 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
         })}
       </Suspense>
 
-      <PooledStreetLamps track={track} city={city} carsRef={carsListRef} softTex={softTex} enabled={effects.nightLights && !effects.silhouetteMode} />
-      <RainSystem enabled={effects.rain && !effects.silhouetteMode} city={city} />
-      <DriftParticles carsRef={carsListRef} softTex={softTex} enabled={effects.smokeSpray && !effects.silhouetteMode} />
+      <PooledStreetLamps track={track} city={city} carsRef={carsListRef} softTex={softTex} enabled={effects.nightLights && !sil} />
+      <WeatherSystem
+        enabled={effects.rain && !sil}
+        city={city}
+        audioRef={audioRef}
+        effects={effects}
+        quality={effects.quality}
+      />
+      <DriftParticles carsRef={carsListRef} softTex={softTex} enabled={effects.smokeSpray && !sil} />
+
+      {/* Prompts 33 / 35 / 42: crowds, ambient traffic, dust, leaves and steam */}
+      {effects.ambientLife && !sil && (
+        <Suspense fallback={null}>
+          <SidewalkCrowd
+            track={track}
+            city={city}
+            enabled
+            weatherOn={effects.rain || effects.snow}
+            quality={effects.quality}
+          />
+          <AmbientTraffic track={track} city={city} enabled quality={effects.quality} />
+          <AmbientAtmosphere track={track} softTex={softTex} enabled quality={effects.quality} />
+        </Suspense>
+      )}
 
       <CameraAndPerf
         key={useComposer ? 'composer' : 'direct'}
@@ -698,7 +830,9 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
         audioRef={audioRef}
       />
 
-      {useComposer && <DriftPostFX effects={effects} city={city} />}
+      {useComposer && (
+        <DriftPostFX effects={effects} city={city} carsRef={carsListRef} lampList={lampList} />
+      )}
     </>
   );
 }
@@ -748,16 +882,29 @@ export default function DriftStage({
   const humans = cars.filter((c) => !c.ai);
   const isSplit = humans.length === 2;
   const hero = humans[0] || cars[0] || null;
-  const speedRatio = effects.motionBlur && hero ? Math.max(0, Math.min(1, ((hero.sp || 0) - 18) / 30)) : 0;
+  const q = getQuality(effects);
+  const speedRatio = effects.motionBlur && !effects.reducedMotion && hero
+    ? Math.max(0, Math.min(1, ((hero.sp || 0) - 18) / 30))
+    : 0;
+
+  // Prompt 50: branded loading curtain while the WebGL scene, shaders and textures warm up.
+  const [loaded, setLoaded] = useState(false);
+  const hasCars = cars.length > 0;
+  useEffect(() => {
+    if (!hasCars || loaded) return undefined;
+    const t = setTimeout(() => setLoaded(true), 1500);
+    return () => clearTimeout(t);
+  }, [hasCars, loaded]);
+  const cityName = getCityConfig(cityId).name;
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
       <Canvas
         shadows={effects.shadows}
-        dpr={[1, 2]}
+        dpr={q.dpr}
         camera={{ fov: 55, position: [2, 4, 8], near: 0.2, far: 520 }}
         gl={{
-          antialias: true,
+          antialias: !effects.smaa,
           powerPreference: 'high-performance',
           toneMapping: effects.toneMapping === 'agx' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping,
           toneMappingExposure: effects.toneMapping === 'agx' ? 1.05 : 1.0,
@@ -775,6 +922,7 @@ export default function DriftStage({
           isSplit={isSplit}
           audioRef={audioRef}
         />
+        <SnapHelper />
       </Canvas>
       {/* Subtle radial speed streak vignette scaling with speed (Prompts 8 & 39; keeps center car sharp!) */}
       {speedRatio > 0.05 && !effects.silhouetteMode && (
@@ -783,6 +931,16 @@ export default function DriftStage({
           style={{ opacity: speedRatio * 0.65 }}
         />
       )}
+      <div className={'drift-loading' + (loaded ? ' is-done' : '')} aria-hidden={loaded}>
+        <div className="drift-loading-card">
+          <div className="drift-loading-kicker">TABLE SHOW ARCADE · WEBGL</div>
+          <div className="drift-loading-logo">NIGHTLINE<span>DRIFT</span></div>
+          <div className="drift-loading-city">{cityName.toUpperCase()} AFTER DARK</div>
+          <div className="drift-loading-bar"><i /></div>
+          <div className="drift-loading-tip">WASD / Arrows steer · Space drift · Shift boost</div>
+          <div className="drift-loading-meta">PBR · HDR · VOLUMETRIC FOG · SSAO · DOF · SMAA</div>
+        </div>
+      </div>
     </div>
   );
 }

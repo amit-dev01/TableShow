@@ -13,6 +13,7 @@ export class DriftAudio {
     this.screechGain = null;
     this.screechFilter = null;
     this.rainGain = null;
+    this.windGain = null;
     this.started = false;
     this.muted = false;
     this.lastHitAt = 0;
@@ -80,6 +81,23 @@ export class DriftAudio {
     rainGain.connect(master);
     rainSrc.start();
     this.rainGain = rainGain;
+
+    // 2b. Wind / snow ambience loop (low-passed noise, rises in storms and snow).
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = noiseBuf;
+    windSrc.loop = true;
+    windSrc.playbackRate.value = 0.7;
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = 'lowpass';
+    windFilter.frequency.value = 420;
+    windFilter.Q.value = 0.7;
+    const windGain = ctx.createGain();
+    windGain.gain.value = 0.0;
+    windSrc.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(master);
+    windSrc.start();
+    this.windGain = windGain;
 
     // 3. Tyre drift screech loop.
     const scrSrc = ctx.createBufferSource();
@@ -171,7 +189,44 @@ export class DriftAudio {
     src.stop(now + 0.9);
   }
 
-  update(heroCar, rainOn, enabled) {
+  // Prompt 29: rolling thunder one-shot, delayed to match the lightning distance.
+  playThunder(delay = 0.4, strength = 0.8) {
+    if (!this.started || this.muted || !this.ctx || !this.noiseBuf) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + Math.max(0, delay);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.playbackRate.value = 0.55 + Math.random() * 0.2;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(260, now);
+    filter.frequency.exponentialRampToValueAtTime(70, now + 1.8);
+    filter.Q.value = 0.9;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.34 * strength, now + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 2.4);
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.master);
+    src.start(now);
+    src.stop(now + 2.5);
+
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(46, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 1.4);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.001, now);
+    sg.gain.linearRampToValueAtTime(0.22 * strength, now + 0.2);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 1.8);
+    sub.connect(sg);
+    sg.connect(this.master);
+    sub.start(now);
+    sub.stop(now + 1.9);
+  }
+
+  update(heroCar, rainOn, enabled, env = {}) {
     if (!this.started || !this.ctx) return;
     const now = this.ctx.currentTime;
     if (this.ctx.state === 'suspended' && enabled) {
@@ -192,8 +247,15 @@ export class DriftAudio {
     this.engineFilter.frequency.setTargetAtTime(280 + speedNorm * 950 + (boosting ? 600 : 0), now, 0.08);
     this.engineGain.gain.setTargetAtTime(0.06 + speedNorm * 0.14 + (boosting ? 0.04 : 0), now, 0.08);
 
-    // Rain ambience.
-    this.rainGain.gain.setTargetAtTime(rainOn ? 0.095 : 0.0, now, 0.2);
+    // Prompt 46: layered ambience — rain, storm, snow-muted rain and wind bed.
+    const storm = env.storm || 0;
+    const snow = !!env.snow;
+    const rainLevel = rainOn && !snow ? 0.07 + storm * 0.10 : 0.0;
+    this.rainGain.gain.setTargetAtTime(rainLevel, now, 0.2);
+    if (this.windGain) {
+      const windLevel = rainOn ? (snow ? 0.075 + storm * 0.03 : 0.018 + storm * 0.045) : 0.0;
+      this.windGain.gain.setTargetAtTime(windLevel, now, 0.25);
+    }
 
     // Drift tyre screech.
     this.screechGain.gain.setTargetAtTime(drifting && speed > 10 ? 0.07 + speedNorm * 0.08 : 0.0, now, 0.05);

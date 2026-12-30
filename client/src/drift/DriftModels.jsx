@@ -4,6 +4,7 @@ import { useGLTF } from '@react-three/drei';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import { sampleAtS } from './tracks.js';
+import { makeDetailedStandard } from './materialPatches.js';
 
 // Preload all Blender 5.3 drift assets once.
 useGLTF.preload('/models/drift/drift-car.glb');
@@ -327,9 +328,15 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, isHero 
         </>
       )}
 
-      {/* Subtle hero rim light (Prompt 25) */}
+      {/* Three-point hero lighting (Prompt 25): warm rim + cool fill + road bounce (Prompt 24) */}
       {effects.heroRim && isHero && !effects.silhouetteMode && (
-        <pointLight position={[0, 3.8, -4.4]} color={city.id === 'tokyo' ? '#7dd3fc' : '#ffd2a0'} intensity={5.5} distance={9} decay={2} />
+        <>
+          <pointLight position={[0, 3.8, -4.4]} color={city.id === 'tokyo' ? '#7dd3fc' : '#ffd2a0'} intensity={5.5} distance={9} decay={2} />
+          <pointLight position={[2.9, 2.4, 3.2]} color="#9fc2ff" intensity={3.4} distance={9.5} decay={2} />
+        </>
+      )}
+      {effects.bounceLight && isHero && !effects.silhouetteMode && (
+        <pointLight position={[0, 0.32, 1.0]} color={city.lampColor} intensity={6.5} distance={9} decay={2} />
       )}
     </group>
   );
@@ -396,20 +403,23 @@ export function BlenderCityEnvironment({ track, city, effects, textures }) {
   }, [propsRaw]);
 
   // Build dynamic PBR-aware material map for building parts (with lit shopfront interior textures!)
+  const detail = { grime: 0.6, rough: 0.65, scale: 0.09, antiTile: effects.roughnessBreakup ? 0.3 : 0 };
+  const detailOff = { grime: 0, rough: 0, scale: 0.09, antiTile: 0 };
   const bldMatOverride = useMemo(() => {
-    const wallMat = new THREE.MeshStandardMaterial({
+    const d = effects.roughnessBreakup ? detail : detailOff;
+    const wallMat = makeDetailedStandard({
       color: '#ffffff',
       map: effects.pbrTextures ? textures.wall.map : null,
       normalMap: effects.pbrTextures ? textures.wall.normalMap : null,
       roughnessMap: effects.pbrTextures ? textures.wall.roughnessMap : null,
       roughness: 0.84,
       metalness: 0.0,
-    });
-    const trimMat = new THREE.MeshStandardMaterial({
+    }, d);
+    const trimMat = makeDetailedStandard({
       color: city.trimColor,
       roughness: 0.72,
       metalness: 0.05,
-    });
+    }, { ...d, scale: 0.14 });
     const winGlowMat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
       map: effects.pbrTextures ? textures.interior : null,
@@ -424,15 +434,15 @@ export function BlenderCityEnvironment({ track, city, effects, textures }) {
       roughness: 0.08,
       metalness: 0.3,
     });
-    const shutterMat = new THREE.MeshStandardMaterial({
+    const shutterMat = makeDetailedStandard({
       color: '#3c414a',
       metalness: 0.75,
       roughness: 0.42,
-    });
-    const awningMat = new THREE.MeshStandardMaterial({
+    }, { ...d, scale: 0.17 });
+    const awningMat = makeDetailedStandard({
       color: city.id === 'kolkata' ? '#7a281d' : city.id === 'tokyo' ? '#12466e' : '#1a4236',
       roughness: 0.82,
-    });
+    }, { ...d, scale: 0.2 });
     return (part) => {
       if (part.matName.startsWith('Wall')) return wallMat;
       if (part.matName.startsWith('Trim')) return trimMat;
@@ -442,7 +452,8 @@ export function BlenderCityEnvironment({ track, city, effects, textures }) {
       if (part.matName.startsWith('Awning')) return awningMat;
       return part.material;
     };
-  }, [effects.pbrTextures, effects.nightLights, textures.wall, textures.interior, city]);
+  }, [effects.pbrTextures, effects.nightLights, effects.roughnessBreakup, textures.wall, textures.interior, city]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
 
   const { bldMats, bldColors, lampMats, stallMats, coneMats, bollardMats, signs, wires } = useMemo(() => {
     const seed = city.id === 'kolkata' ? 11 : city.id === 'tokyo' ? 29 : 47;
@@ -594,18 +605,35 @@ export function BlenderCityEnvironment({ track, city, effects, textures }) {
   }, [track, city.hasTramRails]);
   useEffect(() => () => { if (tramGeo) tramGeo.dispose(); }, [tramGeo]);
 
-  // Decal atlas quads merged/instanced cleanly (Prompt 17)
-  const decals = useMemo(() => {
-    const list = [];
+  // Decal atlas quads merged into ONE mesh / ONE draw call (Prompt 17 + 48)
+  const decalGeo = useMemo(() => {
+    if (!effects.decals) return null;
+    const geos = [];
+    const dummy = new THREE.Object3D();
     for (let i = 0; i < track.samples.length; i += 12) {
       const p = track.samples[i];
       const yaw = Math.atan2(p.tx, p.tz);
       const q = i % 4;
       const lat = q === 0 ? -3.0 : q === 1 ? 3.2 : q === 2 ? 0.0 : -1.4;
-      list.push({ pos: [p.x + p.rx * lat, 0.022, p.z + p.rz * lat], rot: yaw + (q === 0 ? 0.4 : 0), size: q === 1 ? 4.2 : 2.8, quad: q });
+      const size = q === 1 ? 4.2 : 2.8;
+      const g = new THREE.PlaneGeometry(size, size);
+      const uv = g.attributes.uv;
+      const ox = (q % 2) * 0.5;
+      const oy = q < 2 ? 0.5 : 0.0;
+      for (let k = 0; k < uv.count; k++) uv.setXY(k, ox + uv.getX(k) * 0.5, oy + uv.getY(k) * 0.5);
+      dummy.position.set(p.x + p.rx * lat, 0.022, p.z + p.rz * lat);
+      dummy.rotation.set(-Math.PI / 2, 0, yaw + (q === 0 ? 0.4 : 0));
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      g.applyMatrix4(dummy.matrix);
+      geos.push(g);
     }
-    return list;
-  }, [track]);
+    const merged = geos.length ? mergeGeometries(geos, false) : null;
+    geos.forEach((g) => g.dispose());
+    if (merged) merged.computeBoundingSphere();
+    return merged;
+  }, [track, effects.decals]);
+  useEffect(() => () => { if (decalGeo) decalGeo.dispose(); }, [decalGeo]);
 
   const lampKey = city.id === 'tokyo' ? 'Lamp_Tokyo' : city.id === 'london' ? 'Lamp_London' : 'Lamp_Kolkata';
 
@@ -618,10 +646,20 @@ export function BlenderCityEnvironment({ track, city, effects, textures }) {
         </mesh>
       )}
 
-      {/* Road decals (Prompt 17) */}
-      {effects.decals && !sil && decals.map((d, i) => (
-        <DecalQuad key={i} atlas={textures.decalAtlas} {...d} />
-      ))}
+      {/* Road decals — merged into a single draw call (Prompt 17) */}
+      {decalGeo && !sil && (
+        <mesh geometry={decalGeo} renderOrder={1}>
+          <meshStandardMaterial
+            map={textures.decalAtlas}
+            transparent
+            opacity={0.62}
+            roughness={0.55}
+            depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={-1}
+          />
+        </mesh>
+      )}
 
       {/* Instanced Blender modular buildings (~6 draw calls total!) */}
       <InstancedAsset parts={bldParts} matrices={bldMats} colors={bldColors} matOverride={bldMatOverride} sil={sil} silMat={silMat} />

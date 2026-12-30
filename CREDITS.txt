@@ -21,3 +21,13 @@ All Nightline Drift assets created in this build are original procedural exports
 - `client/public/env/night.hdr` — Pre-existing TableShow HDRI environment map
 - `client/public/audio/mystery-loop.mp3` — Pre-existing TableShow audio loop
 - `client/public/models/candelabra.glb`, `monster.glb`, `spellbook.glb` — Pre-existing TableShow props
+
+## Runtime Procedural WebGL Additions (Original, CC0 / Project original)
+All of the following are generated at runtime from code in `client/src/drift/` — no external models, textures, sounds or brands:
+- `DriftSky.jsx` — procedural living sky dome (stars, moon/sun, clouds, city glow, lightning)
+- `DriftPostFX.jsx` — custom volumetric fog ray-march, radial speed blur and adaptive exposure effects (postprocessing library, MIT)
+- `DriftAtmosphere.jsx` — GPU rain/snow/splash shaders, lightning pulses, lamp pool
+- `DriftLife.jsx` — procedural crowd, ambient traffic, dust/leaves/embers and steam vents
+- `materialPatches.js` — world-space grime, roughness breakup and anti-tiling shader patch
+- `audio.js` — synthesised WebAudio engine, rain, wind, thunder, screech, boost and impacts
+- `drift-extra.css` / `DriftStage.jsx` — branded loading curtain and GFX panel controls

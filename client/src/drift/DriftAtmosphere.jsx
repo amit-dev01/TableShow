@@ -1,29 +1,13 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { sampleAtS } from './tracks.js';
+import { DRIFT_SHARED, buildLampPositions } from './driftState.js';
 
 // Pool of 8 real PointLights + soft Gaussian halo Sprites snapped to the exact lamp bulb tips (Prompt 6).
 export function PooledStreetLamps({ track, city, carsRef, softTex, enabled }) {
   const lights = useRef([]);
   const halos = useRef([]);
-
-  const lampList = useMemo(() => {
-    const out = [];
-    const count = Math.floor(track.length / city.lampSpacing);
-    const armReach = city.id === 'london' ? 0.0 : city.id === 'tokyo' ? 1.85 : 1.58;
-    for (let i = 0; i < count; i++) {
-      const p = sampleAtS(track, i * city.lampSpacing);
-      for (const side of [-1, 1]) {
-        const lat = side * (track.halfWidth + 1.35);
-        const lx = p.x + p.rx * lat - side * p.rx * armReach;
-        const lz = p.z + p.rz * lat - side * p.rz * armReach;
-        const ly = city.id === 'london' ? 6.24 : city.id === 'tokyo' ? 7.25 : 6.72;
-        out.push(new THREE.Vector3(lx, ly, lz));
-      }
-    }
-    return out;
-  }, [track, city]);
+  const lampList = useMemo(() => buildLampPositions(track, city), [track, city]);
 
   const sortedScratch = useMemo(() => lampList.map((pos, idx) => ({ pos, idx, d2: 0 })), [lampList]);
   const camFocus = useMemo(() => new THREE.Vector3(), []);
@@ -86,14 +70,25 @@ export function PooledStreetLamps({ track, city, carsRef, softTex, enabled }) {
   );
 }
 
-// Fine, soft-tapered GPU rain streaks + delicate circular road ripples (Prompt 4).
-// Avoids thick white lines and chunky polygons!
-export function RainSystem({ enabled, city }) {
+// ---------------------------------------------------------------------------------------
+// Prompts 4, 29, 30: GPU weather system.
+// - Rain: up to ~5,000 fine soft-tapered streaks lit near camera, storm tilts + speeds them.
+// - Snow: ~2,600 drifting billboard flakes with sway (replaces rain when Snow is ON).
+// - Ground splashes: circular ripples only while it rains.
+// - Lightning: procedural multi-pulse flash driving sky, fog, scene light and thunder audio.
+// ---------------------------------------------------------------------------------------
+export function WeatherSystem({ enabled, city, audioRef, effects, quality = 'high' }) {
   const { camera } = useThree();
   const rainMesh = useRef();
+  const snowMesh = useRef();
   const splashMesh = useRef();
-  const RAIN_COUNT = 3200;
-  const SPLASH_COUNT = 420;
+  const flashLight = useRef();
+  const strike = useRef({ next: 4 + Math.random() * 4, age: 10 });
+
+  const qFactor = quality === 'low' ? 0.5 : quality === 'medium' ? 0.75 : 1.0;
+  const RAIN_COUNT = Math.max(400, Math.floor(5200 * qFactor));
+  const SNOW_COUNT = Math.max(300, Math.floor(2600 * qFactor));
+  const SPLASH_COUNT = Math.max(80, Math.floor(560 * qFactor));
 
   const rainMat = useMemo(() => new THREE.ShaderMaterial({
     transparent: true,
@@ -104,41 +99,93 @@ export function RainSystem({ enabled, city }) {
       uCamPos: { value: new THREE.Vector3() },
       uColor: { value: new THREE.Color(city.lampColor).lerp(new THREE.Color('#b6d4ff'), 0.72) },
       uTilt: { value: 0.11 },
+      uStorm: DRIFT_SHARED.uStorm,
+      uFlash: DRIFT_SHARED.uFlash,
+      uAlpha: { value: 0.26 },
     },
     vertexShader: `
       attribute vec3 aSeed;
       uniform float uTime;
       uniform vec3 uCamPos;
       uniform float uTilt;
+      uniform float uStorm;
       varying float vAlpha;
       varying float vV;
       void main() {
         vec3 box = vec3(32.0, 18.0, 42.0);
-        float speed = 13.5 + aSeed.z * 4.5;
+        float speed = (13.5 + aSeed.z * 4.5) * (1.0 + uStorm * 0.45);
         vec3 local = aSeed * box;
         local.y = mod(local.y - uTime * speed, box.y) - 1.0;
         local.x += local.y * uTilt;
         vec3 worldBase = local + vec3(uCamPos.x - box.x * 0.5, 0.0, uCamPos.z - box.z * 0.5);
-        // Ultra-thin streak width (0.008m) so rain reads silky and cinematic!
-        vec3 p = position * vec3(0.0085, 0.36 + aSeed.y * 0.28, 0.0085);
+        // Ultra-thin streak width so rain reads silky and cinematic
+        vec3 p = position * vec3(0.0085, 0.36 + aSeed.y * 0.28 + uStorm * 0.16, 0.0085);
         p.x -= p.y * uTilt;
         vec4 mv = modelViewMatrix * vec4(worldBase + p, 1.0);
         float dist = length(mv.xyz);
-        // Fade closer than 1.8m and soften far distance (Prompt 4)
         float lightFade = 0.28 + 0.72 * exp(-dist * 0.065);
-        vAlpha = smoothstep(1.8, 4.5, dist) * (1.0 - smoothstep(18.0, 40.0, dist)) * 0.26 * lightFade;
+        vAlpha = smoothstep(1.8, 4.5, dist) * (1.0 - smoothstep(18.0, 40.0, dist)) * (0.26 + uStorm * 0.07) * lightFade;
         vV = uv.y;
         gl_Position = projectionMatrix * mv;
       }
     `,
     fragmentShader: `
       uniform vec3 uColor;
+      uniform float uFlash;
       varying float vAlpha;
       varying float vV;
       void main() {
-        // Taper streak ends smoothly to 0
         float tip = smoothstep(0.0, 0.35, vV) * smoothstep(1.0, 0.65, vV);
-        gl_FragColor = vec4(uColor, vAlpha * tip);
+        vec3 col = uColor + vec3(0.5, 0.6, 0.8) * uFlash;
+        gl_FragColor = vec4(col, vAlpha * tip + uFlash * vAlpha * tip * 1.5);
+      }
+    `,
+  }), [city.lampColor]);
+
+  const snowMat = useMemo(() => new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uCamPos: { value: new THREE.Vector3() },
+      uTint: { value: new THREE.Color(city.lampColor).lerp(new THREE.Color('#dbeafe'), 0.7) },
+      uWind: DRIFT_SHARED.uStorm,
+    },
+    vertexShader: `
+      attribute vec3 aSeed;
+      uniform float uTime;
+      uniform vec3 uCamPos;
+      uniform float uWind;
+      varying vec2 vUv;
+      varying float vAlpha;
+      void main() {
+        vec3 box = vec3(30.0, 14.0, 36.0);
+        float speed = 1.9 + aSeed.z * 1.9;
+        vec3 local = aSeed * box;
+        local.y = mod(local.y - uTime * speed, box.y) - 0.5;
+        local.x += sin(uTime * 0.9 + aSeed.z * 40.0) * 0.55 + uTime * (0.25 + uWind * 0.8);
+        local.x = mod(local.x, box.x);
+        local.z += cos(uTime * 0.7 + aSeed.y * 31.0) * 0.45;
+        local.z = mod(local.z, box.z);
+        vec3 worldBase = local + vec3(uCamPos.x - box.x * 0.5, 0.0, uCamPos.z - box.z * 0.5);
+        vec4 mv = modelViewMatrix * vec4(worldBase, 1.0);
+        float size = 0.030 + aSeed.x * 0.050;
+        mv.xy += position.xy * size;
+        float dist = length(mv.xyz);
+        vAlpha = smoothstep(1.2, 2.8, dist) * (1.0 - smoothstep(15.0, 30.0, dist)) * 0.62;
+        vUv = uv;
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uTint;
+      varying vec2 vUv;
+      varying float vAlpha;
+      void main() {
+        float d = length(vUv - 0.5) * 2.0;
+        float a = smoothstep(1.0, 0.15, d) * vAlpha;
+        gl_FragColor = vec4(uTint, a);
       }
     `,
   }), [city.lampColor]);
@@ -156,42 +203,90 @@ export function RainSystem({ enabled, city }) {
     g.addColorStop(1.0, 'rgba(200,225,255,0.0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 64, 64);
-    const t = new THREE.CanvasTexture(c);
-    return t;
+    return new THREE.CanvasTexture(c);
   }, []);
 
-  const { rainGeo, splashData } = useMemo(() => {
+  const { rainGeo, snowGeo, splashData } = useMemo(() => {
     const base = new THREE.PlaneGeometry(1, 1);
-    const inst = new THREE.InstancedBufferGeometry();
-    inst.index = base.index;
-    inst.attributes.position = base.attributes.position;
-    inst.attributes.uv = base.attributes.uv;
-    const seeds = new Float32Array(RAIN_COUNT * 3);
-    for (let i = 0; i < RAIN_COUNT * 3; i++) seeds[i] = Math.random();
-    inst.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 3));
-    inst.instanceCount = RAIN_COUNT;
+
+    const mkInst = (count) => {
+      const inst = new THREE.InstancedBufferGeometry();
+      inst.index = base.index;
+      inst.attributes.position = base.attributes.position;
+      inst.attributes.uv = base.attributes.uv;
+      const seeds = new Float32Array(count * 3);
+      for (let i = 0; i < seeds.length; i++) seeds[i] = Math.random();
+      inst.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 3));
+      inst.instanceCount = count;
+      return inst;
+    };
+    const rain = mkInst(RAIN_COUNT);
+    const snow = mkInst(SNOW_COUNT);
+    base.dispose();
 
     const sd = Array.from({ length: SPLASH_COUNT }, () => ({
       ox: (Math.random() - 0.5) * 28,
       oz: (Math.random() - 0.5) * 34,
       phase: Math.random(),
+      speed: 5.0 + Math.random() * 2.5,
     }));
-    base.dispose();
-    return { rainGeo: inst, splashData: sd };
-  }, []);
+    return { rainGeo: rain, snowGeo: snow, splashData: sd };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [RAIN_COUNT, SNOW_COUNT, SPLASH_COUNT]);
 
   const dummy = useMemo(() => new THREE.Object3D(), []);
-  useFrame((state) => {
-    if (!enabled) return;
-    const t = state.clock.elapsedTime;
-    rainMat.uniforms.uTime.value = t;
-    rainMat.uniforms.uCamPos.value.copy(camera.position);
+  const rainOn = enabled && !effects.snow;
+  const snowOn = enabled && effects.snow;
 
-    if (splashMesh.current) {
+  useEffect(() => {
+    rainGeo.instanceCount = RAIN_COUNT;
+    snowGeo.instanceCount = SNOW_COUNT;
+  }, [rainGeo, snowGeo, RAIN_COUNT, SNOW_COUNT]);
+
+  useFrame((state, rawDt) => {
+    if (!enabled) return;
+    const dt = Math.min(0.05, rawDt);
+    const t = state.clock.elapsedTime;
+    const stormAmt = effects.storm ? effects.stormIntensity ?? 0.65 : 0;
+    DRIFT_SHARED.uStorm.value = stormAmt;
+    DRIFT_SHARED.uSnow.value = effects.snow ? 1 : 0;
+
+    // --- Lightning (Prompt 29) ---
+    const reduced = effects.reducedMotion;
+    let flash = 0;
+    if (effects.storm && effects.lightning && !reduced) {
+      const s = strike.current;
+      s.next -= dt;
+      if (s.next <= 0) {
+        s.next = 4.5 + Math.random() * 8.5 - stormAmt * 2.2;
+        s.age = 0;
+        if (audioRef && audioRef.current && audioRef.current.playThunder) {
+          audioRef.current.playThunder(0.25 + Math.random() * 0.55, 0.75 + Math.random() * 0.25);
+        }
+      }
+      s.age += dt;
+      if (s.age < 0.75) {
+        // double-pulse flicker
+        flash = Math.max(0, Math.exp(-s.age * 9.0) * (0.65 + 0.35 * Math.sin(s.age * 130.0)) + Math.exp(-s.age * 26.0));
+      }
+    }
+    DRIFT_SHARED.uFlash.value = flash;
+    if (flashLight.current) flashLight.current.intensity = flash * 7.5;
+
+    if (rainOn) {
+      rainMat.uniforms.uTime.value = t;
+      rainMat.uniforms.uCamPos.value.copy(camera.position);
+      rainMat.uniforms.uTilt.value = 0.10 + stormAmt * 0.17;
+    }
+    if (snowOn) {
+      snowMat.uniforms.uTime.value = t;
+      snowMat.uniforms.uCamPos.value.copy(camera.position);
+    }
+    if (rainOn && splashMesh.current) {
       for (let i = 0; i < SPLASH_COUNT; i++) {
         const s = splashData[i];
-        const life = (t * 6.0 + s.phase) % 1.0; // ~0.16s ripple life
-        const sc = 0.08 + life * 0.24;
+        const life = (t * s.speed + s.phase) % 1.0;
+        const sc = 0.07 + life * 0.25;
         dummy.position.set(camera.position.x + s.ox, 0.032, camera.position.z + s.oz);
         dummy.rotation.set(-Math.PI / 2, 0, 0);
         dummy.scale.set(sc, sc, 1);
@@ -204,21 +299,30 @@ export function RainSystem({ enabled, city }) {
 
   useEffect(() => () => {
     rainGeo.dispose();
+    snowGeo.dispose();
     rainMat.dispose();
+    snowMat.dispose();
     rippleTex.dispose();
-  }, [rainGeo, rainMat, rippleTex]);
+  }, [rainGeo, snowGeo, rainMat, snowMat, rippleTex]);
 
   if (!enabled) return null;
   return (
     <group>
-      <mesh ref={rainMesh} geometry={rainGeo} material={rainMat} frustumCulled={false} />
-      <instancedMesh ref={splashMesh} args={[null, null, SPLASH_COUNT]} frustumCulled={false}>
-        <planeGeometry args={[1, 1]} />
-        <meshBasicMaterial map={rippleTex} transparent opacity={0.28} blending={THREE.AdditiveBlending} depthWrite={false} />
-      </instancedMesh>
+      {rainOn && <mesh ref={rainMesh} geometry={rainGeo} material={rainMat} frustumCulled={false} />}
+      {snowOn && <mesh ref={snowMesh} geometry={snowGeo} material={snowMat} frustumCulled={false} />}
+      {rainOn && (
+        <instancedMesh ref={splashMesh} args={[null, null, SPLASH_COUNT]} frustumCulled={false}>
+          <planeGeometry args={[1, 1]} />
+          <meshBasicMaterial map={rippleTex} transparent opacity={0.3} blending={THREE.AdditiveBlending} depthWrite={false} />
+        </instancedMesh>
+      )}
+      <directionalLight ref={flashLight} position={[40, 80, -50]} intensity={0} color="#cfe0ff" />
     </group>
   );
 }
+
+// Backwards-compatible alias (older debug captures import RainSystem by name).
+export const RainSystem = WeatherSystem;
 
 // Billboarded soft smoke, water spray, and spark particles (no chunky sphere balls! — Prompts 33, 44).
 export function DriftParticles({ carsRef, softTex, enabled }) {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { EFFECT_LABELS } from './effectsConfig.js';
+import { EFFECT_LABELS, DEFAULT_EFFECTS, QUALITY_PRESETS } from './effectsConfig.js';
 import { getCityList } from './tracks.js';
 
 // Prompt 45 clean corner HUD: one type family, 3 sizes, 8px grid,
@@ -121,6 +121,35 @@ export default function DriftHud({
             </div>
 
             <div className="drift-gfx-row">
+              <label>Quality</label>
+              <div className="drift-seg">
+                {Object.entries(QUALITY_PRESETS).map(([k, v]) => (
+                  <button
+                    key={k}
+                    className={effects.quality === k ? 'on' : ''}
+                    onClick={() => setEffects((p) => ({ ...p, quality: k }))}
+                  >
+                    {v.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {effects.storm && (
+              <div className="drift-gfx-row">
+                <label>Storm {Math.round((effects.stormIntensity ?? 0.65) * 100)}%</label>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={effects.stormIntensity ?? 0.65}
+                  onChange={(e) => setEffects((p) => ({ ...p, stormIntensity: Number(e.target.value) }))}
+                />
+              </div>
+            )}
+
+            <div className="drift-gfx-row">
               <label>Fog {effects.fogDensity.toFixed(3)}</label>
               <input
                 type="range"
@@ -144,6 +173,12 @@ export default function DriftHud({
                 </button>
               ))}
             </div>
+            <button
+              className="drift-tab drift-gfx-reset"
+              onClick={() => setEffects({ ...DEFAULT_EFFECTS })}
+            >
+              Reset all passes
+            </button>
           </div>
         )}
       </div>
