@@ -47,6 +47,14 @@ npm run smoke
 
 This opens a room with 4 simulated phones and plays a full round of every game.
 
+To check the Nightline Drift lobby with no phones joined (Start button enabled, solo race vs AI launches):
+
+```bash
+npm run smoke:lobby
+```
+
+This uses Python Playwright (`pip install playwright`). It also accepts a URL: `python scripts/smoke-drift-lobby.py https://tableshow.onrender.com`.
+
 To see avatars on the big screen while you develop, join fake players to a room:
 
 ```bash
