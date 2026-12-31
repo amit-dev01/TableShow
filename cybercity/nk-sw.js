@@ -1,5 +1,6 @@
-const CACHE_NAME = 'nk-assets-v1';
+const CACHE_NAME = 'nk-assets-v2';
 const ASSET_PATH_RE = /^(?:\/neon-kaido)?\/(?:models|textures)\//;
+const EXCLUDE_PATH_RE = /^\/(?:models|textures)\/drift\//;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
@@ -26,7 +27,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (!ASSET_PATH_RE.test(url.pathname)) return;
+  if (!ASSET_PATH_RE.test(url.pathname) || EXCLUDE_PATH_RE.test(url.pathname)) return;
 
   event.respondWith(
     caches.open(CACHE_NAME).then((cache) =>
