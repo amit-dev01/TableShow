@@ -182,7 +182,7 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
       chassis: null,
       taxi: null,
       wFL: null, wFR: null, wRL: null, wRR: null,
-      paintMats: [], headMats: [], tailMats: [],
+      paintMats: [], bakedMats: [], headMats: [], tailMats: [], tailLensMats: [],
       createdMats: [],
       origMats: new Map(),
     };
@@ -259,14 +259,33 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
         } else if (name.startsWith('TaillightBulb')) {
           nm = getOrCreate('TaillightBulb', () => {
             const tm = new THREE.MeshStandardMaterial({
-              color: '#ff2b38',
-              emissive: '#e61c2e',
-              emissiveIntensity: 2.3,
+              color: '#a80f1d',
+              emissive: '#d61c2e',
+              emissiveIntensity: 1.45,
               roughness: 0.18,
-              toneMapped: false,
+              side: m.side ?? THREE.FrontSide,
+              toneMapped: true,
             });
             found.tailMats.push(tm);
             return tm;
+          });
+        } else if (name.startsWith('TaillightLens')) {
+          nm = getOrCreate('TaillightLens', () => {
+            const tl = new THREE.MeshPhysicalMaterial({
+              color: new THREE.Color('#6b0a14'),
+              emissive: new THREE.Color('#4d060d'),
+              emissiveIntensity: 0.45,
+              metalness: 0.0,
+              roughness: 0.08,
+              clearcoat: 1.0,
+              clearcoatRoughness: 0.05,
+              transparent: true,
+              opacity: 0.72,
+              depthWrite: false,
+              side: m.side ?? THREE.FrontSide,
+            });
+            found.tailLensMats.push(tl);
+            return tl;
           });
         } else if (name.startsWith('AmberLight')) {
           nm = getOrCreate('AmberLight', () => new THREE.MeshStandardMaterial({
@@ -293,6 +312,7 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
             color: '#e2e7ef',
             metalness: 0.95,
             roughness: 0.16,
+            side: m.side ?? THREE.FrontSide,
           }));
         } else if (name.startsWith('CarTyre')) {
           nm = getOrCreate('CarTyre', () => new THREE.MeshStandardMaterial({
@@ -305,6 +325,7 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
             color: '#16191f',
             metalness: 0.08,
             roughness: 0.72,
+            side: m.side ?? THREE.FrontSide,
           }));
         } else if (name.startsWith('CarExhaust')) {
           nm = getOrCreate('CarExhaust', () => new THREE.MeshStandardMaterial({
@@ -313,28 +334,70 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
             roughness: 0.34,
           }));
         } else if (name.startsWith('TaxiSignFace')) {
-          nm = getOrCreate('TaxiSignFace', () => new THREE.MeshStandardMaterial({
-            color: '#fff6dc',
-            map: taxiSignTex,
-            emissive: '#ffca7a',
-            emissiveMap: taxiSignTex,
-            emissiveIntensity: 1.9,
-            roughness: 0.22,
-            toneMapped: false,
-          }));
+          nm = getOrCreate('TaxiSignFace', () => {
+            const sTex = m.map || taxiSignTex;
+            const esTex = m.emissiveMap || sTex;
+            if (sTex && sTex.flipY) { sTex.flipY = false; sTex.needsUpdate = true; }
+            if (esTex && esTex.flipY) { esTex.flipY = false; esTex.needsUpdate = true; }
+            return new THREE.MeshStandardMaterial({
+              color: '#fff6dc',
+              map: sTex,
+              emissive: '#ffca7a',
+              emissiveMap: esTex,
+              emissiveIntensity: 1.9,
+              roughness: 0.22,
+              side: m.side ?? THREE.FrontSide,
+              toneMapped: false,
+            });
+          });
         } else if (name.startsWith('TaxiSign')) {
           nm = getOrCreate('TaxiSign', () => new THREE.MeshStandardMaterial({
             color: '#201c18',
             roughness: 0.48,
             metalness: 0.2,
+            side: m.side ?? THREE.FrontSide,
           }));
         } else if (name.startsWith('PlateYellow')) {
-          nm = getOrCreate('PlateYellow', () => new THREE.MeshStandardMaterial({
-            color: useTaxi && plateTex ? '#ffffff' : '#e6b828',
-            map: useTaxi ? plateTex : null,
-            roughness: 0.38,
-            metalness: 0.05,
-          }));
+          nm = getOrCreate('PlateYellow', () => {
+            const pTex = m.map || plateTex;
+            const eTex = m.emissiveMap || pTex;
+            if (pTex && pTex.flipY) { pTex.flipY = false; pTex.needsUpdate = true; }
+            if (eTex && eTex.flipY) { eTex.flipY = false; eTex.needsUpdate = true; }
+            return new THREE.MeshStandardMaterial({
+              color: useTaxi && pTex ? '#ffffff' : '#e6b828',
+              map: useTaxi ? pTex : null,
+              emissive: useTaxi && eTex ? '#ffffff' : '#000000',
+              emissiveMap: useTaxi && eTex ? eTex : null,
+              emissiveIntensity: useTaxi && eTex ? 0.18 : 0,
+              roughness: 0.38,
+              metalness: 0.05,
+              side: m.side ?? THREE.FrontSide,
+            });
+          });
+        } else if (m.map) {
+          nm = getOrCreate(`baked:${name || m.uuid}`, () => {
+            const hasEmissive = Boolean(m.emissiveMap || (m.emissive && (m.emissive.r + m.emissive.g + m.emissive.b) > 0));
+            const bm = new THREE.MeshPhysicalMaterial({
+              color: m.color ? m.color.clone() : new THREE.Color('#ffffff'),
+              map: m.map,
+              normalMap: m.normalMap || null,
+              normalScale: new THREE.Vector2(0.85, 0.85),
+              roughnessMap: m.roughnessMap || null,
+              metalnessMap: m.metalnessMap || null,
+              roughness: m.roughnessMap ? 1.0 : 0.42,
+              metalness: m.metalnessMap ? 1.0 : 0.05,
+              clearcoat: 0.78,
+              clearcoatRoughness: 0.14,
+              emissive: m.emissive ? m.emissive.clone() : new THREE.Color('#000000'),
+              emissiveMap: m.emissiveMap || null,
+              emissiveIntensity: hasEmissive ? (m.emissiveIntensity ?? 1.0) : 0,
+              transparent: Boolean(m.transparent),
+              opacity: m.opacity ?? 1.0,
+              side: m.side ?? THREE.FrontSide,
+            });
+            found.bakedMats.push(bm);
+            return bm;
+          });
         }
         obj.material = nm;
         found.origMats.set(obj, nm);
@@ -352,7 +415,7 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
     if (parts.taxi) parts.taxi.visible = useTaxi;
   }, [useTaxi, parts]);
 
-  const silMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#040404', toneMapped: false }), []);
+  const silMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#040404', side: THREE.DoubleSide, toneMapped: false }), []);
   useEffect(() => () => silMat.dispose(), [silMat]);
 
   useEffect(() => {
@@ -365,8 +428,14 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
       m.roughness = effects.pbrTextures ? 0.30 : 0.42;
       m.needsUpdate = true;
     });
+    parts.bakedMats.forEach((m) => {
+      m.clearcoat = effects.pbrTextures ? 0.78 : 0.0;
+      m.clearcoatRoughness = 0.14;
+      m.needsUpdate = true;
+    });
     parts.headMats.forEach((m) => { m.emissiveIntensity = effects.nightLights ? 3.5 : 1.2; });
-    parts.tailMats.forEach((m) => { m.emissiveIntensity = effects.nightLights ? 2.4 : 1.0; });
+    parts.tailMats.forEach((m) => { m.emissiveIntensity = effects.nightLights ? 1.45 : 0.25; });
+    parts.tailLensMats.forEach((m) => { m.emissiveIntensity = effects.nightLights ? 0.45 : 0.10; });
     beamMat.uniforms.uOpacity.value = isHero ? 0.14 : 0.075;
   }, [effects.silhouetteMode, effects.pbrTextures, effects.nightLights, effects.shadows, parts, silMat, beamMat, isHero]);
 
@@ -402,7 +471,7 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
     const boostOn = (c.bt || 0) > 0 && !effects.silhouetteMode;
     const flick = 0.8 + Math.sin(state.clock.elapsedTime * 55) * 0.25;
     if (flameL.current) { flameL.current.visible = boostOn; if (boostOn) flameL.current.scale.set(1, 1, 1.4 * flick); }
-    if (flameR.current) { flameR.current.visible = boostOn; if (boostOn) flameR.current.scale.set(1, 1, 1.4 * flick); }
+    if (flameR.current) { flameR.current.visible = boostOn && !useTaxi; if (boostOn && !useTaxi) flameR.current.scale.set(1, 1, 1.4 * flick); }
   });
 
   const nightOn = effects.nightLights && !effects.silhouetteMode;
@@ -419,12 +488,12 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
         </mesh>
       )}
 
-      {/* Boost exhaust flames aligned to exact blender-hero tailpipes */}
-      <mesh ref={flameL} position={[useTaxi ? -0.44 : -0.56, useTaxi ? 0.245 : 0.235, useTaxi ? -2.47 : -2.48]} rotation-x={-Math.PI / 2} visible={false}>
+      {/* Boost exhaust flames aligned to exact tailpipes (single +X pipe on Ambassador taxi, twin on GT coupe) */}
+      <mesh ref={flameL} position={[useTaxi ? 0.483 : -0.56, useTaxi ? 0.339 : 0.235, useTaxi ? -2.52 : -2.48]} rotation-x={-Math.PI / 2} visible={false}>
         <coneGeometry args={[0.10, 0.85, 10]} />
         <meshBasicMaterial color="#5ad1ff" transparent opacity={0.85} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
       </mesh>
-      <mesh ref={flameR} position={[useTaxi ? 0.44 : 0.56, useTaxi ? 0.245 : 0.235, useTaxi ? -2.47 : -2.48]} rotation-x={-Math.PI / 2} visible={false}>
+      <mesh ref={flameR} position={[0.56, 0.235, -2.48]} rotation-x={-Math.PI / 2} visible={false}>
         <coneGeometry args={[0.10, 0.85, 10]} />
         <meshBasicMaterial color="#5ad1ff" transparent opacity={0.85} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
       </mesh>
@@ -432,8 +501,8 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
       {/* Headlight SpotLights + gentle red taillight wash on wet road (Prompt 6) */}
       {nightOn && isHero && (
         <>
-          <spotLight ref={headSpotL} position={[-0.66, 0.62, 2.25]} color="#FFE2B8" intensity={110} distance={52} decay={2} angle={0.44} penumbra={0.85} />
-          <spotLight ref={headSpotR} position={[0.66, 0.62, 2.25]} color="#FFE2B8" intensity={110} distance={52} decay={2} angle={0.44} penumbra={0.85} />
+          <spotLight ref={headSpotL} position={[useTaxi ? 0.735 : -0.66, useTaxi ? 0.92 : 0.62, useTaxi ? 2.24 : 2.25]} color="#FFE2B8" intensity={110} distance={52} decay={2} angle={0.44} penumbra={0.85} />
+          <spotLight ref={headSpotR} position={[useTaxi ? -0.676 : 0.66, useTaxi ? 0.92 : 0.62, useTaxi ? 2.24 : 2.25]} color="#FFE2B8" intensity={110} distance={52} decay={2} angle={0.44} penumbra={0.85} />
           <pointLight position={[0, 0.36, -3.55]} color="#ff2035" intensity={3.2} distance={8.5} decay={2} />
         </>
       )}
@@ -441,8 +510,8 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
       {/* Smooth Fresnel-faded volumetric headlight cones pointing straight forward (+Z) */}
       {effects.volumetricFog && nightOn && (
         <>
-          {[-0.66, 0.66].map((sx, idx) => (
-            <mesh key={idx} position={[sx, 0.56, 7.6]} rotation-x={-Math.PI / 2 - 0.04} material={beamMat}>
+          {(useTaxi ? [0.735, -0.676] : [-0.66, 0.66]).map((sx, idx) => (
+            <mesh key={idx} position={[sx, useTaxi ? 0.86 : 0.56, 7.6]} rotation-x={-Math.PI / 2 - 0.04} material={beamMat}>
               <coneGeometry args={[1.65, 11.2, 28, 1, true]} />
             </mesh>
           ))}
