@@ -235,17 +235,21 @@ export class DriftAudio {
     this.setMuted(!enabled);
     if (!enabled) return;
 
-    const speed = heroCar ? Math.min(54, heroCar.sp || 0) : 0;
-    const speedNorm = speed / 42;
+    const speed = heroCar ? Math.min(60, heroCar.sp || 0) : 0;
+    const speedNorm = speed / 48;
+    const rpm = heroCar && typeof heroCar.rpm === 'number' ? heroCar.rpm : (0.16 + speedNorm * 0.8);
+    const gear = heroCar && typeof heroCar.gr === 'number' ? Math.max(1, heroCar.gr) : 1;
     const boosting = heroCar && (heroCar.bt || 0) > 0;
-    const drifting = heroCar && !!heroCar.dr;
+    const slipAbs = heroCar ? Math.abs(heroCar.sl || 0) : 0;
+    const drifting = heroCar && (!!heroCar.dr || (slipAbs > 0.19 && speed > 10));
+    const kerb = heroCar && heroCar.sf === 2 && speed > 6;
 
-    // Engine RPM modulation + 4 dB ducking when boosting.
-    const freq = 52 + speedNorm * 135 + (boosting ? 32 : 0) + (drifting ? 14 : 0);
-    this.engineOsc1.frequency.setTargetAtTime(freq, now, 0.06);
-    this.engineOsc2.frequency.setTargetAtTime(freq * 1.98, now, 0.06);
-    this.engineFilter.frequency.setTargetAtTime(280 + speedNorm * 950 + (boosting ? 600 : 0), now, 0.08);
-    this.engineGain.gain.setTargetAtTime(0.06 + speedNorm * 0.14 + (boosting ? 0.04 : 0), now, 0.08);
+    // Engine RPM harmonics tied directly to real 5-gear RPM + subtle kerb resonance.
+    const baseHz = 54 + rpm * 126 + gear * 5.5 + (boosting ? 26 : 0) + (kerb ? Math.sin(now * 62) * 4 : 0);
+    this.engineOsc1.frequency.setTargetAtTime(baseHz, now, 0.045);
+    this.engineOsc2.frequency.setTargetAtTime(baseHz * 1.985, now, 0.045);
+    this.engineFilter.frequency.setTargetAtTime(280 + rpm * 980 + (boosting ? 560 : 0), now, 0.06);
+    this.engineGain.gain.setTargetAtTime(0.055 + rpm * 0.135 + (boosting ? 0.04 : 0), now, 0.06);
 
     // Prompt 46: layered ambience — rain, storm, snow-muted rain and wind bed.
     const storm = env.storm || 0;
@@ -257,9 +261,10 @@ export class DriftAudio {
       this.windGain.gain.setTargetAtTime(windLevel, now, 0.25);
     }
 
-    // Drift tyre screech.
-    this.screechGain.gain.setTargetAtTime(drifting && speed > 10 ? 0.07 + speedNorm * 0.08 : 0.0, now, 0.05);
-    this.screechFilter.frequency.setTargetAtTime(1180 + speedNorm * 540, now, 0.08);
+    // Drift tyre screech modulated by real slip angle.
+    const screechAmt = drifting && speed > 9 ? Math.min(1, Math.max(0.25, (slipAbs - 0.10) * 2.2)) : 0;
+    this.screechGain.gain.setTargetAtTime(screechAmt * (0.065 + speedNorm * 0.09), now, 0.05);
+    this.screechFilter.frequency.setTargetAtTime(1160 + rpm * 460 + screechAmt * 220, now, 0.08);
 
     // Trigger one-shot boost / hit effects cleanly.
     if (heroCar) {

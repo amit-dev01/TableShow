@@ -19,10 +19,11 @@ function buildCars(room, cityId, soloMode = false) {
   const track = getTrack(cityId);
   const cars = [];
   if (soloMode) {
-    cars.push(createCar('host', 'Driver', 0, 0, false, track, 0));
+    cars.push(createCar('host', 'Driver', 0, 0, false, track, 0, cityId === 'kolkata' ? 'taxi' : 'coupe'));
   } else {
     room.players.forEach((p, idx) => {
-      cars.push(createCar(p.id, p.name, p.avatar, idx, false, track, idx));
+      const vType = cityId === 'kolkata' && idx === 0 ? 'taxi' : 'coupe';
+      cars.push(createCar(p.id, p.name, p.avatar, idx, false, track, idx, vType));
     });
   }
   let aiIdx = 0;
@@ -30,7 +31,7 @@ function buildCars(room, cityId, soloMode = false) {
     const slot = cars.length;
     const name = AI_NAMES[aiIdx % AI_NAMES.length] + ' (AI)';
     const colorIdx = (slot + 1) % 8;
-    cars.push(createCar(`ai-${aiIdx}`, name, (slot + 2) % 8, colorIdx, true, track, slot));
+    cars.push(createCar(`ai-${aiIdx}`, name, (slot + 2) % 8, colorIdx, true, track, slot, 'coupe'));
     aiIdx++;
   }
   return cars;
@@ -65,6 +66,7 @@ function startCountdown(room, cityId, soloMode) {
   st.raceTime = 0;
   st.acc = 0;
   st.lastStepAt = Date.now();
+  st.lastPerfMs = performance.now();
   st.cars = buildCars(room, track.id, st.soloMode);
   st.inputs = {};
   st.results = null;
@@ -97,6 +99,7 @@ const game = {
       raceTime: 0,
       acc: 0,
       lastStepAt: Date.now(),
+      lastPerfMs: performance.now(),
       cars: [],
       inputs: {},
       results: null,
@@ -147,6 +150,7 @@ const game = {
         st.countdownEndsAt = null;
         st.raceStartedAt = Date.now();
         st.lastStepAt = Date.now();
+        st.lastPerfMs = performance.now();
         return { ok: true };
       }
       return { ok: true };
@@ -175,10 +179,11 @@ const game = {
         st.countdownEndsAt = null;
         st.raceStartedAt = nowMs;
         st.lastStepAt = nowMs;
+        st.lastPerfMs = performance.now();
         pushState = true;
       }
       st.snapTick += 1;
-      return { emitSnapshot: st.snapTick % 3 === 0, pushState };
+      return { emitSnapshot: st.snapTick % 2 === 0, pushState };
     }
 
     if (st.phase === 'finished') {
@@ -186,8 +191,11 @@ const game = {
       return { emitSnapshot: st.snapTick % 10 === 0, pushState: false };
     }
 
-    // Fixed 1/60s accumulator with frame-drop clamp.
-    const rawDt = Math.min(0.08, Math.max(0, (nowMs - st.lastStepAt) / 1000));
+    // Monotonic high-resolution accumulator clamped <= 0.05s to prevent jitter/tunneling.
+    const perfNow = performance.now();
+    const prevPerf = typeof st.lastPerfMs === 'number' ? st.lastPerfMs : perfNow;
+    const rawDt = Math.min(0.05, Math.max(0, (perfNow - prevPerf) / 1000));
+    st.lastPerfMs = perfNow;
     st.lastStepAt = nowMs;
     st.acc += rawDt;
 
@@ -225,8 +233,8 @@ const game = {
     }
 
     st.snapTick += 1;
-    // Emit snapshots at ~20 Hz (every 3rd 60 Hz step).
-    return { emitSnapshot: st.snapTick % 3 === 0 || pushState, pushState };
+    // Emit snapshots at ~30 Hz (every 2nd 60 Hz step) for silky road integration.
+    return { emitSnapshot: st.snapTick % 2 === 0 || pushState, pushState };
   },
 
   snapshot(room) {
@@ -252,6 +260,7 @@ const game = {
       st.countdownEndsAt = null;
       st.raceStartedAt = Date.now();
       st.lastStepAt = Date.now();
+      st.lastPerfMs = performance.now();
       return true;
     }
     return false;

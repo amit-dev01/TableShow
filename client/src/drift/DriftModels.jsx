@@ -166,10 +166,13 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
   const { scene: rawScene } = useGLTF(useTaxi ? '/models/drift/drift-car.glb' : '/models/drift/drift-coupe.glb');
   const root = useRef();
   const targetObj = useMemo(() => new THREE.Object3D(), []);
+  const contactMatRef = useRef();
   const flameL = useRef();
   const flameR = useRef();
   const headSpotL = useRef();
   const headSpotR = useRef();
+  const deadReck = useRef({ lastRef: null, lastAt: performance.now(), initialized: false });
+  const pivotScratch = useMemo(() => ({ euler: new THREE.Euler(0, 0, 0, 'YXZ'), vec: new THREE.Vector3() }), []);
   const beamMat = useMemo(() => createHeadlightBeamMaterial(), []);
   useEffect(() => () => beamMat.dispose(), [beamMat]);
 
@@ -196,7 +199,12 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
     };
 
     c.traverse((obj) => {
-      if (obj.name === 'Chassis') found.chassis = obj;
+      if (obj.name === 'Chassis') {
+        found.chassis = obj;
+        found.chassisBaseX = obj.position.x;
+        found.chassisBaseY = obj.position.y;
+        found.chassisBaseZ = obj.position.z;
+      }
       if (obj.name === 'TaxiSign') found.taxi = obj;
       if (obj.name === 'Wheel_FL') found.wFL = obj;
       if (obj.name === 'Wheel_FR') found.wFR = obj;
@@ -450,18 +458,68 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
     const dt = Math.min(0.05, rawDt);
     const c = carRef.current;
     if (!c || !root.current) return;
-    const k = Math.min(1, dt * 16);
-    root.current.position.x += (c.x - root.current.position.x) * k;
-    root.current.position.z += (c.z - root.current.position.z) * k;
-    let dy = c.y - root.current.rotation.y;
-    while (dy > Math.PI) dy -= Math.PI * 2;
-    while (dy < -Math.PI) dy += Math.PI * 2;
-    root.current.rotation.y += dy * k;
 
-    if (parts.chassis) {
-      parts.chassis.rotation.x += ((c.bp || 0) - parts.chassis.rotation.x) * k;
-      parts.chassis.rotation.z += ((c.br || 0) - parts.chassis.rotation.z) * k;
+    // Velocity dead-reckoning between 30 Hz server snapshots (eliminates jitter on wet road).
+    const nowMs = performance.now();
+    const dr = deadReck.current;
+    if (dr.lastRef !== c) {
+      dr.lastRef = c;
+      dr.lastAt = nowMs;
     }
+    const ageSec = Math.min(0.08, Math.max(0, (nowMs - dr.lastAt) / 1000));
+    const tx = c.x + (c.vx || 0) * ageSec;
+    const tz = c.z + (c.vz || 0) * ageSec;
+    const ty = (c.y || 0) + (c.om || 0) * ageSec;
+
+    const posErr = Math.hypot(tx - root.current.position.x, tz - root.current.position.z);
+    if (!dr.initialized || posErr > 4.0) {
+      root.current.position.x = tx;
+      root.current.position.z = tz;
+      root.current.rotation.y = ty;
+      dr.initialized = true;
+    } else {
+      const kPos = 1 - Math.exp(-20 * dt);
+      const kYaw = 1 - Math.exp(-18 * dt);
+      root.current.position.x += (tx - root.current.position.x) * kPos;
+      root.current.position.z += (tz - root.current.position.z) * kPos;
+      let dy = ty - root.current.rotation.y;
+      while (dy > Math.PI) dy -= Math.PI * 2;
+      while (dy < -Math.PI) dy += Math.PI * 2;
+      root.current.rotation.y += dy * kYaw;
+    }
+
+    // Center-of-mass suspension pivot (y = 0.55m taxi / 0.50m coupe) so tires stay glued to y=0.
+    const kSusp = 1 - Math.exp(-16 * dt);
+    const heave = c.ch || 0;
+    if (parts.chassis) {
+      const fusedWheels = !parts.wFL;
+      const pitchMax = fusedWheels ? 0.042 : 0.072;
+      const rollMax = fusedWheels ? 0.044 : 0.072;
+      const targetP = Math.max(-pitchMax, Math.min(pitchMax, c.bp || 0));
+      const targetR = Math.max(-rollMax, Math.min(rollMax, c.br || 0));
+      parts.chassis.rotation.x += (targetP - parts.chassis.rotation.x) * kSusp;
+      parts.chassis.rotation.z += (targetR - parts.chassis.rotation.z) * kSusp;
+
+      const pivotY = useTaxi ? 0.55 : 0.50;
+      const px = parts.chassis.rotation.x;
+      const rz = parts.chassis.rotation.z;
+      pivotScratch.euler.set(px, 0, rz, 'XYZ');
+      pivotScratch.vec.set(0, pivotY, 0).applyEuler(pivotScratch.euler);
+      // Keep fused-wheel Ambassador bottom tread clear of the asphalt plane during pitch/roll.
+      const treadLift = fusedWheels
+        ? Math.max(0, Math.abs(Math.sin(px)) * 1.15 + Math.abs(Math.sin(rz)) * 0.65 - 0.028)
+        : 0;
+      parts.chassis.position.set(
+        (parts.chassisBaseX || 0) - pivotScratch.vec.x,
+        (parts.chassisBaseY || 0) + pivotY - pivotScratch.vec.y + heave + treadLift,
+        (parts.chassisBaseZ || 0) - pivotScratch.vec.z
+      );
+    }
+
+    if (contactMatRef.current) {
+      contactMatRef.current.opacity = Math.max(0.56, Math.min(0.92, 0.84 - heave * 2.2));
+    }
+
     const steer = c.sa || 0, spin = c.ws || 0;
     if (parts.wFL) { parts.wFL.rotation.y = steer; parts.wFL.rotation.x = spin; }
     if (parts.wFR) { parts.wFR.rotation.y = steer; parts.wFR.rotation.x = spin; }
@@ -480,11 +538,11 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
     <group ref={root} position={[initial.x, 0, initial.z]} rotation-y={initial.y}>
       <primitive object={clone} />
 
-      {/* Contact AO soft ground shadow (Prompt 23) */}
+      {/* Contact AO soft ground shadow matched tightly to the 1.92 x 4.40m footprint */}
       {effects.contactAo && !effects.silhouetteMode && (
-        <mesh position={[0, 0.028, 0]} rotation-x={-Math.PI / 2}>
-          <planeGeometry args={[2.55, 5.0]} />
-          <meshBasicMaterial map={contactTex} transparent opacity={0.82} depthWrite={false} polygonOffset polygonOffsetFactor={-2} />
+        <mesh position={[0, 0.022, 0]} rotation-x={-Math.PI / 2}>
+          <planeGeometry args={[2.32, 4.78]} />
+          <meshBasicMaterial ref={contactMatRef} map={contactTex} transparent opacity={0.84} depthWrite={false} polygonOffset polygonOffsetFactor={-2} />
         </mesh>
       )}
 

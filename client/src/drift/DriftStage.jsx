@@ -6,7 +6,7 @@ import { getTrack, sampleAtS } from './tracks.js';
 import { getCityConfig } from './cities.js';
 import { useContactShadowTexture, useDriftTextures, useSoftParticleTexture, useVehicleTextures } from './useDriftTextures.js';
 import { BlenderCar, BlenderCityEnvironment } from './DriftModels.jsx';
-import { DriftParticles, PooledStreetLamps, WeatherSystem } from './DriftAtmosphere.jsx';
+import { DriftParticles, DriftSkidMarks, PooledStreetLamps, WeatherSystem } from './DriftAtmosphere.jsx';
 import DriftPostFX from './DriftPostFX.jsx';
 import DriftSky from './DriftSky.jsx';
 import { AmbientTraffic, SidewalkCrowd, AmbientAtmosphere } from './DriftLife.jsx';
@@ -495,21 +495,35 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
 
   const updateChaseCam = (cam, targetCar, posVec, lookVec, velVec, dt, w, h, packMode, shakeAmt, snapFlag) => {
     const yaw = targetCar.y || 0;
-    const fx = Math.sin(yaw);
-    const fz = Math.cos(yaw);
-    const speedRatio = Math.min(1, (targetCar.sp || 0) / 42);
+    const hfx = Math.sin(yaw);
+    const hfz = Math.cos(yaw);
+    const speed = targetCar.sp || 0;
+    const vx = targetCar.vx || 0;
+    const vz = targetCar.vz || 0;
+    const slipAbs = Math.abs(targetCar.sl || 0);
+    // Blend heading toward real velocity vector during slides so camera frames where the car drifts.
+    const driftBlend = speed > 6 ? Math.min(0.62, slipAbs * 1.15) : 0;
+    const vNormX = speed > 2 ? vx / speed : hfx;
+    const vNormZ = speed > 2 ? vz / speed : hfz;
+    const fxRaw = hfx + (vNormX - hfx) * driftBlend;
+    const fzRaw = hfz + (vNormZ - hfz) * driftBlend;
+    const fLen = Math.hypot(fxRaw, fzRaw) || 1;
+    const fx = fxRaw / fLen;
+    const fz = fzRaw / fLen;
+
+    const speedRatio = Math.min(1, speed / 46);
     const reduced = effects.reducedMotion;
     const boostPull = (targetCar.bt || 0) > 0 ? 0.75 : 0;
     // Prompt 38 / 39: camera eases back at speed for a faster, heavier sense of motion
     const pull = effects.cameraSpring ? speedRatio * 1.15 + boostPull : 0;
     const dist = (packMode ? 11.2 : 7.6) + pull;
     const height = (packMode ? 4.4 : 2.85) + pull * 0.22;
-    const lookAhead = (packMode ? 5.5 : 4.2) + speedRatio * 2.2;
+    const lookAhead = (packMode ? 5.5 : 4.2) + speedRatio * 2.4;
 
     const desiredPosX = targetCar.x - fx * dist;
     const desiredPosZ = targetCar.z - fz * dist;
-    const desiredLookX = targetCar.x + fx * lookAhead;
-    const desiredLookZ = targetCar.z + fz * lookAhead;
+    const desiredLookX = targetCar.x + (hfx * 0.45 + vNormX * 0.55) * lookAhead;
+    const desiredLookZ = targetCar.z + (hfz * 0.45 + vNormZ * 0.55) * lookAhead;
 
     const fovScale = reduced ? 0.45 : 1;
     const targetFov = effects.fovKick ? 55 + (speedRatio * 15 + ((targetCar.bt || 0) > 0 ? 6 : 0)) * fovScale : 55;
@@ -578,6 +592,10 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
         trauma.current = Math.min(1, trauma.current + (hero.hs || 0.35));
       }
       lastHit.current = hero.ha;
+    }
+    // Raised kerb rumble micro-shake driven directly by physics surface state.
+    if (hero && hero.sf === 2 && (hero.sp || 0) > 8 && effects.cameraShake) {
+      trauma.current = Math.min(0.42, Math.max(trauma.current, 0.22 * Math.min(1, hero.sp / 30)));
     }
     trauma.current = Math.max(0, trauma.current - dt * 1.2); // Prompt 40 decay
     const shakeAmt = effects.cameraShake && !effects.reducedMotion ? trauma.current * trauma.current * (effects.shakeScale || 1) : 0;
@@ -902,6 +920,7 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
         quality={effects.quality}
       />
       <DriftParticles carsRef={carsListRef} softTex={softTex} enabled={effects.smokeSpray && !sil} />
+      <DriftSkidMarks carsRef={carsListRef} enabled={effects.smokeSpray && !sil} />
 
       {/* Prompts 33 / 35 / 42: crowds, ambient traffic, dust, leaves and steam */}
       {effects.ambientLife && !sil && (

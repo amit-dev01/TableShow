@@ -254,19 +254,28 @@ export default function DriftHud({
 function CarTelemetry({ car, pos, label }) {
   if (!car) return null;
   const kmh = Math.round((car.sp || 0) * 3.6);
+  const gearLabel = car.gr === -1 ? 'R' : car.gr === 0 ? 'N' : String(car.gr ?? 1);
+  const rpmPct = Math.round(Math.max(0, Math.min(1, car.rpm ?? (car.sp || 0) / 45)) * 100);
+  const rpmColor = rpmPct > 88 ? '#ef4444' : rpmPct > 70 ? '#f59e0b' : '#e2e8f0';
   return (
     <div className={`drift-corner ${pos}`}>
       <div className="drift-tele">
         <div className="drift-kicker">{label} · P{car.rk}</div>
         <div className="drift-speed">
           <b>{kmh}</b>
-          <span>KM/H</span>
+          <span className="drift-speed-meta">
+            <em className={'drift-gear' + (gearLabel === 'R' ? ' rev' : '')}>{gearLabel}</em>
+            <i>KM/H</i>
+          </span>
         </div>
         <div className="drift-tele-bars">
-          <div className="drift-tele-bar">
+          <div className="drift-tele-bar thin" title="Engine RPM">
+            <i style={{ width: `${rpmPct}%`, background: rpmColor }} />
+          </div>
+          <div className="drift-tele-bar" title="Boost Nitro">
             <i style={{ width: `${car.bf || 0}%`, background: car.bt > 0 ? '#ff4d8d' : '#38bdf8' }} />
           </div>
-          <div className="drift-tele-bar thin">
+          <div className="drift-tele-bar thin" title="Drift Charge">
             <i style={{ width: `${car.dc || 0}%`, background: car.dt >= 3 ? '#ff4d8d' : car.dt >= 2 ? '#f59e0b' : '#34d399' }} />
           </div>
         </div>

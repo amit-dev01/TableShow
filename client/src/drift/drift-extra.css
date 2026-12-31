@@ -150,6 +150,37 @@
   background: linear-gradient(45deg, rgba(7, 11, 20, 0.76), rgba(7, 11, 20, 0.24));
 }
 
+.drift-speed-meta {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1;
+  gap: 2px;
+}
+.drift-speed-meta i {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  opacity: 0.72;
+}
+.drift-gear {
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+.drift-gear.rev {
+  background: rgba(239, 68, 68, 0.24);
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
 /* GFX panel strictly clears the bottom-right speedometer with breathing room at 1280x800 and shorter viewports */
 .drift-gfx-panel {
   width: 304px;

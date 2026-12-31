@@ -472,22 +472,29 @@ export function DriftParticles({ carsRef, softTex, enabled }) {
       if (!c) continue;
       const fx = Math.sin(c.y || 0), fz = Math.cos(c.y || 0);
       const rx = -fz, rz = fx;
-      if ((c.dr || c.sp > 18) && Math.random() < (c.dr ? 0.85 : 0.28)) {
-        const side = Math.random() < 0.5 ? -0.9 : 0.9;
+      const slipAbs = Math.abs(c.sl || 0);
+      const heavySlide = c.dr || slipAbs > 0.16;
+      const puddleSpray = c.sf === 1 && (c.sp || 0) > 12;
+      if ((heavySlide || puddleSpray || c.sp > 20) && Math.random() < (heavySlide ? 0.90 : puddleSpray ? 0.65 : 0.26)) {
+        const side = Math.random() < 0.5 ? -0.82 : 0.82;
+        const sizeBoost = heavySlide ? 1.0 + Math.min(0.8, slipAbs * 1.4) : 0.55;
         spawn(
-          c.x - fx * 1.45 + rx * side, 0.24, c.z - fz * 1.45 + rz * side,
-          (Math.random() - 0.5) * 1.2, 0.5 + Math.random() * 0.9, (Math.random() - 0.5) * 1.2,
-          c.dr ? 0.85 : 0.42, c.dr ? 1.15 : 0.55, false
+          c.x - fx * 1.38 + rx * side, 0.22, c.z - fz * 1.38 + rz * side,
+          (Math.random() - 0.5) * 1.4, 0.45 + Math.random() * 0.95, (Math.random() - 0.5) * 1.4,
+          heavySlide ? 0.85 : 0.42, sizeBoost, false
         );
       }
       const prevHit = lastHitSeen.current.get(c.id) || 0;
       if (c.ha && c.ha !== prevHit) {
         lastHitSeen.current.set(c.id, c.ha);
-        for (let k = 0; k < 12; k++) {
+        const sx = Number.isFinite(c.hpx) ? c.hpx : c.x;
+        const sz = Number.isFinite(c.hpz) ? c.hpz : c.z;
+        const count = Math.min(18, Math.max(8, Math.round(8 + (c.hs || 0.3) * 12)));
+        for (let k = 0; k < count; k++) {
           spawn(
-            c.x + (Math.random() - 0.5) * 1.2, 0.55, c.z + (Math.random() - 0.5) * 1.2,
-            (Math.random() - 0.5) * 9, 2 + Math.random() * 5, (Math.random() - 0.5) * 9,
-            0.45 + Math.random() * 0.25, 0.35, true
+            sx + (Math.random() - 0.5) * 0.35, 0.48, sz + (Math.random() - 0.5) * 0.35,
+            (Math.random() - 0.5) * 10, 2 + Math.random() * 5.5, (Math.random() - 0.5) * 10,
+            0.42 + Math.random() * 0.25, 0.34, true
           );
         }
       }
@@ -523,5 +530,75 @@ export function DriftParticles({ carsRef, softTex, enabled }) {
         </sprite>
       ))}
     </group>
+  );
+}
+
+// Persistent instanced dual rear-tire skid marks driven by real Pacejka slipAngle > 0.18 rad.
+export function DriftSkidMarks({ carsRef, enabled }) {
+  const MAX = 260;
+  const meshRef = useRef();
+  const cursor = useRef(0);
+  const ages = useMemo(() => new Float32Array(MAX).fill(99), []);
+  const posX = useMemo(() => new Float32Array(MAX), []);
+  const posZ = useMemo(() => new Float32Array(MAX), []);
+  const yaws = useMemo(() => new Float32Array(MAX), []);
+  const lastSpawn = useRef(new Map());
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const LIFE = 11.0;
+
+  useFrame((_, rawDt) => {
+    const m = meshRef.current;
+    if (!enabled || !m) return;
+    const dt = Math.min(0.05, rawDt);
+    const list = carsRef.current || [];
+
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i] && list[i].current;
+      if (!c) continue;
+      const slipAbs = Math.abs(c.sl || 0);
+      if (slipAbs > 0.18 && (c.sp || 0) > 8) {
+        const fx = Math.sin(c.y || 0), fz = Math.cos(c.y || 0);
+        const rx = -fz, rz = fx;
+        const bx = c.x - fx * 1.24;
+        const bz = c.z - fz * 1.24;
+        const prev = lastSpawn.current.get(c.id);
+        if (!prev || Math.hypot(bx - prev.x, bz - prev.z) > 0.72) {
+          lastSpawn.current.set(c.id, { x: bx, z: bz });
+          const vYaw = Math.atan2(c.vx || fx, c.vz || fz);
+          for (const side of [-0.79, 0.79]) {
+            const idx = cursor.current;
+            cursor.current = (cursor.current + 1) % MAX;
+            posX[idx] = bx + rx * side;
+            posZ[idx] = bz + rz * side;
+            yaws[idx] = vYaw;
+            ages[idx] = 0;
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < MAX; i++) {
+      ages[i] += dt;
+      if (ages[i] >= LIFE) {
+        dummy.scale.set(0, 0, 0);
+        dummy.position.set(0, -10, 0);
+      } else {
+        const fade = Math.max(0.05, 1 - ages[i] / LIFE);
+        dummy.position.set(posX[i], 0.018, posZ[i]);
+        dummy.rotation.set(-Math.PI / 2, 0, yaws[i]);
+        dummy.scale.set(0.24 * fade, 0.88, 1);
+      }
+      dummy.updateMatrix();
+      m.setMatrixAt(i, dummy.matrix);
+    }
+    m.instanceMatrix.needsUpdate = true;
+  });
+
+  if (!enabled) return null;
+  return (
+    <instancedMesh ref={meshRef} args={[undefined, undefined, MAX]} frustumCulled={false}>
+      <planeGeometry args={[1, 1]} />
+      <meshBasicMaterial color="#0b0d12" transparent opacity={0.44} depthWrite={false} polygonOffset polygonOffsetFactor={-1} />
+    </instancedMesh>
   );
 }
