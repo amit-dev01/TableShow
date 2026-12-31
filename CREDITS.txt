@@ -26,9 +26,11 @@ All downloaded environment HDRIs, photogrammetry PBR texture sets, and prop GLBs
 - `client/public/models/drift/cc0/barrel_03.glb` — `barrel_03` by Serhii Khromov (3D model (1K GLTF packed to GLB, 512px JPG textures)), CC0 1.0 — https://polyhaven.com/a/barrel_03
 - `client/public/models/drift/cc0/cardboard_box_01.glb` — `cardboard_box_01` by Rahul Chaudhary (3D model (1K GLTF packed to GLB, 512px JPG textures)), CC0 1.0 — https://polyhaven.com/a/cardboard_box_01
 
+## Third-Party Creative Commons (CC-BY-4.0) Assets
+- `client/public/models/drift/drift-car.glb` — *"Hindustani Motors Ambassador Yellow Taxi Model"* by `ITZ_KING_COBRA_(IT'Z JP)` (Sketchfab: https://sketchfab.com/3d-models/hindustani-motors-ambassador-yellow-taxi-model-9eafa2cbb4414e479cb6bb38ac305620), licensed under **CC-BY-4.0** (https://creativecommons.org/licenses/by/4.0/). Modified: decimated, cleaned, yaw-corrected, normalized, and relit in Blender 5.3 (`scripts/blender/prepare_sketchfab_taxi.py`), with aligned headlights, taillights, roof `TAXI` lightbox, and `WB 04 E 1957` plates.
+
 ## Original Project-Generated Assets (CC0 / Project Original)
 ### 3D Vehicles & Architecture (Blender 5.3 — `scripts/blender/`)
-- `client/public/models/drift/drift-car.glb` — Original Kolkata Ambassador Mk. IV–inspired taxi (`scripts/blender/build_drift_car.py`), CC0 / Project original
 - `client/public/models/drift/drift-coupe.glb` — Original street drift coupe (`scripts/blender/build_drift_car.py`), CC0 / Project original
 - `client/public/models/drift/street-props.glb` — Original streetlamps, stall, poles & props (`scripts/blender/build_street_assets.py`), CC0 / Project original
 - `client/public/models/drift/building-kolkata.glb`, `building-tokyo.glb`, `building-london.glb` — Original modular city building kits (`scripts/blender/build_street_assets.py`), CC0 / Project original
