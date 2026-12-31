@@ -185,7 +185,16 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-app.use(express.static(DIST));
+app.use(
+  express.static(DIST, {
+    setHeaders: (res, filePath) => {
+      const norm = filePath.replace(/\\/g, '/');
+      if (norm.includes('/models/drift/') || norm.includes('/textures/drift/')) {
+        res.setHeader('Cache-Control', 'no-cache');
+      }
+    },
+  })
+);
 // Serve NEON KAIDO (local cybercity/ copy) with long-term caching on hashed assets and media.
 app.get('/neon-kaido/nk-sw.js', (req, res) => {
   if (!fs.existsSync(CYBERCITY_SW)) return res.status(404).end();
