@@ -19,6 +19,32 @@ useGLTF.preload('/models/drift/cc0/fire_hydrant.glb');
 useGLTF.preload('/models/drift/cc0/barrel_03.glb');
 useGLTF.preload('/models/drift/cc0/cardboard_box_01.glb');
 
+const DRIFT_CITY_IDS = ['kolkata', 'tokyo', 'london'];
+
+// Every GLB that the drift scene mounts. DriftStage waits for all of them before it mounts
+// the Canvas, so a slow connection cannot restart the heavy city build halfway.
+export function driftGlbUrls(cityId = 'kolkata') {
+  const cid = DRIFT_CITY_IDS.includes(cityId) ? cityId : 'kolkata';
+  return [
+    '/models/drift/street-props.glb',
+    `/models/drift/building-${cid}.glb`,
+    '/models/drift/cc0/street_lamp_01.glb',
+    '/models/drift/cc0/metal_trash_can.glb',
+    '/models/drift/cc0/fire_hydrant.glb',
+    '/models/drift/cc0/barrel_03.glb',
+    '/models/drift/cc0/cardboard_box_01.glb',
+    '/models/drift/drift-car.glb',
+    '/models/drift/drift-coupe.glb',
+  ];
+}
+
+// Suspends the calling component until every drift GLB is cached.
+export function useDriftGlbPreload(cityId = 'kolkata') {
+  const urls = driftGlbUrls(cityId);
+  for (const url of urls) useGLTF(url);
+  return urls.length;
+}
+
 // Merge all meshes sharing a material name inside a GLTF hierarchy into one BufferGeometry per material.
 // Preserves baked GLTF UVs (striped awnings, license plates, CC0 textures); generates box-projected UVs only if missing.
 export function mergeByMaterial(rootObj, opts = {}) {

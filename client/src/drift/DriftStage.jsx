@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { getTrack, sampleAtS } from './tracks.js';
 import { getCityConfig } from './cities.js';
 import { useContactShadowTexture, useDriftTextures, useSoftParticleTexture, useVehicleTextures } from './useDriftTextures.js';
-import { BlenderCar, BlenderCityEnvironment } from './DriftModels.jsx';
+import { BlenderCar, BlenderCityEnvironment, useDriftGlbPreload } from './DriftModels.jsx';
 import { DriftParticles, DriftSkidMarks, PooledStreetLamps, WeatherSystem } from './DriftAtmosphere.jsx';
 import DriftPostFX from './DriftPostFX.jsx';
 import DriftSky from './DriftSky.jsx';
@@ -1001,7 +1001,38 @@ function DriftScene({ cityId, carDefs, carsListRef, carRefMap, effects, setEffec
 
 const DriftSceneMemo = memo(DriftScene);
 
-export default function DriftStage({
+function DriftLoadingCurtain({ cityName, done }) {
+  return (
+    <div className={'drift-loading' + (done ? ' is-done' : '')} aria-hidden={done}>
+      <div className="drift-loading-card">
+        <div className="drift-loading-kicker">TABLE SHOW ARCADE · WEBGL</div>
+        <div className="drift-loading-logo">NIGHTLINE<span>DRIFT</span></div>
+        <div className="drift-loading-city">{cityName.toUpperCase()} AFTER DARK</div>
+        <div className="drift-loading-bar"><i /></div>
+        <div className="drift-loading-tip">WASD / Arrows steer · Space drift · Shift boost</div>
+        <div className="drift-loading-meta">PBR · HDR · VOLUMETRIC FOG · SSAO · DOF · SMAA</div>
+      </div>
+    </div>
+  );
+}
+
+// Wait for every GLB before the Canvas mounts. When models arrive one by one on a slow
+// connection, mounting mid-way made the city build restart over and over and never finish.
+function DriftStageGate(props) {
+  useDriftGlbPreload(props.cityId || 'kolkata');
+  return <DriftStageReady {...props} />;
+}
+
+export default function DriftStage(props) {
+  const cityId = props.cityId || 'kolkata';
+  return (
+    <Suspense fallback={<DriftLoadingCurtain cityName={getCityConfig(cityId).name} done={false} />}>
+      <DriftStageGate {...props} />
+    </Suspense>
+  );
+}
+
+function DriftStageReady({
   cityId = 'kolkata',
   snapshot,
   initialCars = [],
@@ -1121,16 +1152,7 @@ export default function DriftStage({
           style={{ opacity: speedRatio * 0.65 }}
         />
       )}
-      <div className={'drift-loading' + (loaded ? ' is-done' : '')} aria-hidden={loaded}>
-        <div className="drift-loading-card">
-          <div className="drift-loading-kicker">TABLE SHOW ARCADE · WEBGL</div>
-          <div className="drift-loading-logo">NIGHTLINE<span>DRIFT</span></div>
-          <div className="drift-loading-city">{cityName.toUpperCase()} AFTER DARK</div>
-          <div className="drift-loading-bar"><i /></div>
-          <div className="drift-loading-tip">WASD / Arrows steer · Space drift · Shift boost</div>
-          <div className="drift-loading-meta">PBR · HDR · VOLUMETRIC FOG · SSAO · DOF · SMAA</div>
-        </div>
-      </div>
+      <DriftLoadingCurtain cityName={cityName} done={loaded} />
     </div>
   );
 }
