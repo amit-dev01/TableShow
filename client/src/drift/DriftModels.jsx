@@ -466,27 +466,20 @@ export function BlenderCar({ carRef, initial, effects, city, contactTex, vehicle
       dr.lastRef = c;
       dr.lastAt = nowMs;
     }
-    const ageSec = Math.min(0.08, Math.max(0, (nowMs - dr.lastAt) / 1000));
+    const ageSec = Math.min(0.05, Math.max(0, (nowMs - dr.lastAt) / 1000));
     const tx = c.x + (c.vx || 0) * ageSec;
     const tz = c.z + (c.vz || 0) * ageSec;
     const ty = (c.y || 0) + (c.om || 0) * ageSec;
 
+    // Snapshots arrive at 60 Hz and are already dead-reckoned between packets, so place the
+    // car exactly at the target: camera and car then share the same frame at every speed.
     const posErr = Math.hypot(tx - root.current.position.x, tz - root.current.position.z);
     if (!dr.initialized || posErr > 4.0) {
-      root.current.position.x = tx;
-      root.current.position.z = tz;
-      root.current.rotation.y = ty;
       dr.initialized = true;
-    } else {
-      const kPos = 1 - Math.exp(-20 * dt);
-      const kYaw = 1 - Math.exp(-18 * dt);
-      root.current.position.x += (tx - root.current.position.x) * kPos;
-      root.current.position.z += (tz - root.current.position.z) * kPos;
-      let dy = ty - root.current.rotation.y;
-      while (dy > Math.PI) dy -= Math.PI * 2;
-      while (dy < -Math.PI) dy += Math.PI * 2;
-      root.current.rotation.y += dy * kYaw;
     }
+    root.current.position.x = tx;
+    root.current.position.z = tz;
+    root.current.rotation.y = ty;
 
     // Center-of-mass suspension pivot (y = 0.55m taxi / 0.50m coupe) so tires stay glued to y=0.
     const kSusp = 1 - Math.exp(-16 * dt);
@@ -809,7 +802,7 @@ export function BlenderCityEnvironment({ track, city, effects, textures }) {
     const batches = Array.from({ length: varCount }, () => ({ mats: [], cols: [] }));
     const prevBySide = { '-1': -1, '1': -1 };
     const sgArr = [];
-    const bStep = 10.6;
+    const bStep = effects.quality === 'low' ? 16 : 10.6;
     const bCount = Math.floor(track.length / bStep);
     for (let i = 0; i < bCount; i++) {
       const p = sampleAtS(track, i * bStep + 3.0);
@@ -993,7 +986,7 @@ export function BlenderCityEnvironment({ track, city, effects, textures }) {
       signs: sgArr,
       wires: wireMerged,
     };
-  }, [track, city, hw, bldVariants]);
+  }, [track, city, hw, bldVariants, effects.quality]);
 
   useEffect(() => () => { if (wires) wires.dispose(); }, [wires]);
 

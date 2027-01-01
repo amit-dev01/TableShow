@@ -1,4 +1,4 @@
-import { Component, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, MeshReflectorMaterial } from '@react-three/drei';
 import * as THREE from 'three';
@@ -11,13 +11,14 @@ import DriftPostFX from './DriftPostFX.jsx';
 import DriftSky from './DriftSky.jsx';
 import { AmbientTraffic, SidewalkCrowd, AmbientAtmosphere } from './DriftLife.jsx';
 import { makeDetailedStandard } from './materialPatches.js';
-import { getQuality } from './effectsConfig.js';
+import { getQuality, effectiveEffects } from './effectsConfig.js';
 import { DriftAudio } from './audio.js';
+import { DRIFT_NET, subscribeDriftNet } from './driftNet.js';
 import './drift-extra.css';
 
 const ROAD_Y = 0;
 // Stable constant array reference so drei MeshReflectorMaterial NEVER reallocates FBOs / leaks GPU textures!
-const REFLECTOR_BLUR = [140, 40];
+const REFLECTOR_BLUR = [80, 24];
 
 // When asXYPlane=true, stores local vertices as (wx, -wz, wy) with normal (0, 0, 1) so mounting the
 // mesh with rotation-x={-Math.PI/2} aligns MeshReflectorMaterial's local +Z mirror plane exactly to Y=0!
@@ -120,9 +121,47 @@ function TrackSurface({ track, city, effects, textures }) {
   const roadGeo = useMemo(() => makeRibbonGeometry(track, -hw, hw, ROAD_Y, 8.5, 8.5, true), [track, hw]);
   const leftWalkGeo = useMemo(() => makeRibbonGeometry(track, -(hw + 5.8), -hw, 0.16, 4.0, 4.0), [track, hw]);
   const rightWalkGeo = useMemo(() => makeRibbonGeometry(track, hw, hw + 5.8, 0.16, 4.0, 4.0), [track, hw]);
-  const leftWallGeo = useMemo(() => makeWallGeometry(track, -(hw + 0.3), 0.72, 0.55), [track, hw]);
-  const rightWallGeo = useMemo(() => makeWallGeometry(track, hw + 0.3, 0.72, 0.55), [track, hw]);
+  const WALL_H = 0.95;
+  const leftWallGeo = useMemo(() => makeWallGeometry(track, -(hw + 0.3), WALL_H, 0.55), [track, hw]);
+  const rightWallGeo = useMemo(() => makeWallGeometry(track, hw + 0.3, WALL_H, 0.55), [track, hw]);
+  const leftRailGeo = useMemo(() => makeRibbonGeometry(track, -(hw + 0.3) - 0.08, -(hw + 0.3) + 0.08, WALL_H + 0.02, 1, 1), [track, hw]);
+  const rightRailGeo = useMemo(() => makeRibbonGeometry(track, (hw + 0.3) - 0.08, (hw + 0.3) + 0.08, WALL_H + 0.02, 1, 1), [track, hw]);
   const stripeRef = useRef();
+  const kerbRef = useRef();
+
+  // Alternating red/white racing kerbs along both road edges (1 draw call).
+  const kerbMatrices = useMemo(() => {
+    const arr = [];
+    const dummy = new THREE.Object3D();
+    const count = Math.max(8, Math.round(track.length / 3.6));
+    const segLen = track.length / count;
+    for (let i = 0; i < count; i++) {
+      const p = sampleAtS(track, i * segLen);
+      const yaw = Math.atan2(p.tx, p.tz);
+      for (const side of [-1, 1]) {
+        const lat = side * (hw - 0.28);
+        dummy.position.set(p.x + p.rx * lat, 0.04, p.z + p.rz * lat);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(0.54, 0.08, segLen - 0.06);
+        dummy.updateMatrix();
+        arr.push(dummy.matrix.clone());
+      }
+    }
+    return arr;
+  }, [track, hw]);
+
+  useEffect(() => {
+    const kerbs = kerbRef.current;
+    if (!kerbs) return;
+    const red = new THREE.Color('#d9263a');
+    const white = new THREE.Color('#eef2f8');
+    for (let i = 0; i < kerbMatrices.length; i++) {
+      kerbs.setMatrixAt(i, kerbMatrices[i]);
+      kerbs.setColorAt(i, Math.floor(i / 2) % 2 === 0 ? red : white);
+    }
+    kerbs.instanceMatrix.needsUpdate = true;
+    if (kerbs.instanceColor) kerbs.instanceColor.needsUpdate = true;
+  }, [kerbMatrices]);
 
   const stripeMatrices = useMemo(() => {
     const arr = [];
@@ -151,11 +190,15 @@ function TrackSurface({ track, city, effects, textures }) {
     rightWalkGeo.dispose();
     leftWallGeo.dispose();
     rightWallGeo.dispose();
-  }, [roadGeo, leftWalkGeo, rightWalkGeo, leftWallGeo, rightWallGeo]);
+    leftRailGeo.dispose();
+    rightRailGeo.dispose();
+  }, [roadGeo, leftWalkGeo, rightWalkGeo, leftWallGeo, rightWallGeo, leftRailGeo, rightRailGeo]);
 
   const sil = effects.silhouetteMode;
   const pbr = effects.pbrTextures && !sil;
   const wet = effects.wetRoad && !sil;
+  // Full mirror reflection doubles scene rendering cost, so only the High preset uses it.
+  const useReflector = wet && effects.quality === 'high';
   const roadColor = sil ? '#9a9a9a' : wet ? '#5a5e66' : pbr ? '#e0e0e0' : city.roadBase;
   const roadRough = wet ? 0.40 : city.roadRoughness;
   const normalScale = useMemo(() => new THREE.Vector2(wet ? 0.45 : 1.0, wet ? 0.45 : 1.0), [wet]);
@@ -190,10 +233,10 @@ function TrackSurface({ track, city, effects, textures }) {
 
       {/* Road ribbon rotated -PI/2 on X so MeshReflectorMaterial's local +Z mirror plane is horizontal Y=0! */}
       <mesh geometry={roadGeo} rotation-x={-Math.PI / 2} receiveShadow={!sil}>
-        {wet ? (
+        {useReflector ? (
           <MeshReflectorMaterial
             blur={REFLECTOR_BLUR}
-            resolution={512}
+            resolution={256}
             mixBlur={0.9}
             mixStrength={4.8}
             depthScale={0.25}
@@ -209,6 +252,17 @@ function TrackSurface({ track, city, effects, textures }) {
             roughnessMap={textures.puddleMask}
             aoMap={pbr ? textures.road.aoMap : null}
             aoMapIntensity={0.45}
+          />
+        ) : wet ? (
+          <meshStandardMaterial
+            color={roadColor}
+            roughness={0.20}
+            metalness={0.35}
+            envMapIntensity={1.7}
+            map={pbr ? textures.road.map : null}
+            normalMap={pbr ? textures.road.normalMap : null}
+            normalScale={pbr ? normalScale : undefined}
+            roughnessMap={pbr ? textures.road.roughnessMap : null}
           />
         ) : sil ? (
           <meshBasicMaterial color="#9a9a9a" toneMapped={false} />
@@ -235,13 +289,29 @@ function TrackSurface({ track, city, effects, textures }) {
         {sil ? <meshBasicMaterial color="#b8b8b8" toneMapped={false} /> : <primitive object={detailMat} attach="material" />}
       </mesh>
 
-      {/* Barriers */}
+      {/* Barriers + glowing neon top rail */}
       <mesh geometry={leftWallGeo} castShadow={!sil} receiveShadow={!sil}>
         {sil ? <meshBasicMaterial color="#101010" toneMapped={false} /> : <primitive object={barrierMat} attach="material" />}
       </mesh>
       <mesh geometry={rightWallGeo} castShadow={!sil} receiveShadow={!sil}>
         {sil ? <meshBasicMaterial color="#101010" toneMapped={false} /> : <primitive object={barrierMat} attach="material" />}
       </mesh>
+      {!sil && (
+        <>
+          <mesh geometry={leftRailGeo}>
+            <meshBasicMaterial color={city.accentNeon[0]} toneMapped={false} />
+          </mesh>
+          <mesh geometry={rightRailGeo}>
+            <meshBasicMaterial color={city.accentNeon[0]} toneMapped={false} />
+          </mesh>
+        </>
+      )}
+
+      {/* Red / white racing kerbs on both road edges */}
+      <instancedMesh ref={kerbRef} args={[null, null, kerbMatrices.length]} visible={!sil} receiveShadow={!sil}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#ffffff" roughness={0.5} />
+      </instancedMesh>
 
       {/* Center dashed line */}
       <instancedMesh ref={stripeRef} args={[null, null, stripeMatrices.length]} visible={!sil}>
@@ -400,12 +470,9 @@ function GrayboxCar({ carRef, initial, effects }) {
     const c = carRef.current;
     if (!c || !root.current) return;
     const k = Math.min(1, dt * 16);
-    root.current.position.x += (c.x - root.current.position.x) * k;
-    root.current.position.z += (c.z - root.current.position.z) * k;
-    let dy = c.y - root.current.rotation.y;
-    while (dy > Math.PI) dy -= Math.PI * 2;
-    while (dy < -Math.PI) dy += Math.PI * 2;
-    root.current.rotation.y += dy * k;
+    root.current.position.x = c.x;
+    root.current.position.z = c.z;
+    root.current.rotation.y = c.y || 0;
     if (body.current) {
       body.current.rotation.x += ((c.bp || 0) - body.current.rotation.x) * k;
       body.current.rotation.z += ((c.br || 0) - body.current.rotation.z) * k;
@@ -449,10 +516,10 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
   const cam2 = useMemo(() => new THREE.PerspectiveCamera(56, 1, 0.2, 520), []);
   const smoothPos = useRef(new THREE.Vector3(2, 4, 8));
   const smoothLook = useRef(new THREE.Vector3(0, 1.1, -18));
-  const smoothVel = useRef(new THREE.Vector3());
+  const camYaw = useRef(0);
   const smoothPos2 = useRef(new THREE.Vector3(-2, 4, 8));
   const smoothLook2 = useRef(new THREE.Vector3(0, 1.1, -18));
-  const smoothVel2 = useRef(new THREE.Vector3());
+  const camYaw2 = useRef(0);
   const snapRef = useRef(true);
   const snapRef2 = useRef(true);
   const trauma = useRef(0);
@@ -489,77 +556,43 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
       setEffects: (obj) => setEffects((p) => ({ ...p, ...obj })),
       setCity: (c) => setCity && setCity(c),
       getCars: () => carsRef.current.map((r) => r.current),
+      getView: () => ({
+        x: camera.position.x, y: camera.position.y, z: camera.position.z,
+        fov: camera.fov, lookX: smoothLook.current.x, lookZ: smoothLook.current.z,
+      }),
     };
     return () => { delete window.__DRIFT_DEBUG__; };
   }, [gl, carsRef, setEffects, setCity]);
 
-  const updateChaseCam = (cam, targetCar, posVec, lookVec, velVec, dt, w, h, packMode, shakeAmt, snapFlag) => {
-    const yaw = targetCar.y || 0;
-    const hfx = Math.sin(yaw);
-    const hfz = Math.cos(yaw);
-    const speed = targetCar.sp || 0;
-    const vx = targetCar.vx || 0;
-    const vz = targetCar.vz || 0;
-    const slipAbs = Math.abs(targetCar.sl || 0);
-    // Blend heading toward real velocity vector during slides so camera frames where the car drifts.
-    const driftBlend = speed > 6 ? Math.min(0.62, slipAbs * 1.15) : 0;
-    const vNormX = speed > 2 ? vx / speed : hfx;
-    const vNormZ = speed > 2 ? vz / speed : hfz;
-    const fxRaw = hfx + (vNormX - hfx) * driftBlend;
-    const fzRaw = hfz + (vNormZ - hfz) * driftBlend;
-    const fLen = Math.hypot(fxRaw, fzRaw) || 1;
-    const fx = fxRaw / fLen;
-    const fz = fzRaw / fLen;
-
-    const speedRatio = Math.min(1, speed / 46);
+  const updateChaseCam = (cam, targetCar, posVec, lookVec, yawState, dt, w, h, packMode, shakeAmt, snapFlag) => {
+    // Use the same dead-reckoned pose as the car model so car and camera stay in one frame.
+    const age = DRIFT_NET.at ? Math.min(0.05, Math.max(0, (performance.now() - DRIFT_NET.at) / 1000)) : 0;
+    const cx = targetCar.x + (targetCar.vx || 0) * age;
+    const cz = targetCar.z + (targetCar.vz || 0) * age;
+    const yaw = (targetCar.y || 0) + (targetCar.om || 0) * age;
     const reduced = effects.reducedMotion;
-    const boostPull = (targetCar.bt || 0) > 0 ? 0.75 : 0;
-    // Prompt 38 / 39: camera eases back at speed for a faster, heavier sense of motion
-    const pull = effects.cameraSpring ? speedRatio * 1.15 + boostPull : 0;
-    const dist = (packMode ? 11.2 : 7.6) + pull;
-    const height = (packMode ? 4.4 : 2.85) + pull * 0.22;
-    const lookAhead = (packMode ? 5.5 : 4.2) + speedRatio * 2.4;
+    // Fixed arcade framing: same distance, height, look-ahead and FOV at every speed.
+    // The camera is locked to the car, so the car and track never shrink or drift out of frame.
+    const dist = packMode ? 11.2 : 7.6;
+    const height = packMode ? 4.4 : 2.85;
+    const lookAhead = packMode ? 5.5 : 4.2;
 
-    const desiredPosX = targetCar.x - fx * dist;
-    const desiredPosZ = targetCar.z - fz * dist;
-    const desiredLookX = targetCar.x + (hfx * 0.45 + vNormX * 0.55) * lookAhead;
-    const desiredLookZ = targetCar.z + (hfz * 0.45 + vNormZ * 0.55) * lookAhead;
-
-    const fovScale = reduced ? 0.45 : 1;
-    const targetFov = effects.fovKick ? 55 + (speedRatio * 15 + ((targetCar.bt || 0) > 0 ? 6 : 0)) * fovScale : 55;
-
+    // Smooth only the camera yaw around the car; position stays at a fixed offset.
     if (snapFlag && snapFlag.current) {
-      posVec.set(desiredPosX, height, desiredPosZ);
-      lookVec.set(desiredLookX, 1.15, desiredLookZ);
-      if (velVec) velVec.set(0, 0, 0);
-      cam.fov = targetFov;
+      yawState.current = yaw;
       snapFlag.current = false;
-    } else if (effects.cameraSpring && velVec) {
-      // Damped spring follow (position + velocity state)
-      const sdt = Math.min(0.033, dt);
-      const kS = 38, kD = 12.5;
-      velVec.x += ((desiredPosX - posVec.x) * kS - velVec.x * kD) * sdt;
-      velVec.y += ((height - posVec.y) * kS - velVec.y * kD) * sdt;
-      velVec.z += ((desiredPosZ - posVec.z) * kS - velVec.z * kD) * sdt;
-      posVec.x += velVec.x * sdt;
-      posVec.y += velVec.y * sdt;
-      posVec.z += velVec.z * sdt;
-      const lLerp = 1 - Math.exp(-12 * dt);
-      lookVec.x += (desiredLookX - lookVec.x) * lLerp;
-      lookVec.y += (1.15 - lookVec.y) * lLerp;
-      lookVec.z += (desiredLookZ - lookVec.z) * lLerp;
-      cam.fov += (targetFov - cam.fov) * Math.min(1, dt * 6);
     } else {
-      const pLerp = 1 - Math.exp(-7.5 * dt);
-      posVec.x += (desiredPosX - posVec.x) * pLerp;
-      posVec.y += (height - posVec.y) * pLerp;
-      posVec.z += (desiredPosZ - posVec.z) * pLerp;
-      const lLerp = 1 - Math.exp(-12 * dt);
-      lookVec.x += (desiredLookX - lookVec.x) * lLerp;
-      lookVec.y += (1.15 - lookVec.y) * lLerp;
-      lookVec.z += (desiredLookZ - lookVec.z) * lLerp;
-      cam.fov += (targetFov - cam.fov) * Math.min(1, dt * 6);
+      let dy = yaw - yawState.current;
+      while (dy > Math.PI) dy -= Math.PI * 2;
+      while (dy < -Math.PI) dy += Math.PI * 2;
+      yawState.current += dy * (1 - Math.exp(-10 * dt));
     }
+    const cy = yawState.current;
+    const cfx = Math.sin(cy);
+    const cfz = Math.cos(cy);
+    posVec.set(cx - cfx * dist, height, cz - cfz * dist);
+    lookVec.set(cx + cfx * lookAhead, 1.15, cz + cfz * lookAhead);
+    cam.fov = 55;
 
     cam.aspect = Math.max(0.2, w / Math.max(1, h));
     cam.updateProjectionMatrix();
@@ -584,9 +617,18 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
     perfRef.current.frames += 1;
     perfRef.current.accMs += frameMs;
 
-    const all = carsRef.current.map((r) => r.current).filter(Boolean);
-    const humans = all.filter((c) => !c.ai);
-    const hero = humans[0] || all[0] || null;
+    const refList = carsRef.current || [];
+    const humans = [];
+    let firstCar = null;
+    let leader = null;
+    for (let i = 0; i < refList.length; i++) {
+      const c = refList[i] && refList[i].current;
+      if (!c) continue;
+      if (!firstCar) firstCar = c;
+      if (!c.ai) humans.push(c);
+      if (c.rk === 1) leader = c;
+    }
+    const hero = humans[0] || firstCar || null;
     if (hero && hero.ha && hero.ha !== lastHit.current) {
       if (lastHit.current > 0 && effects.cameraShake) {
         trauma.current = Math.min(1, trauma.current + (hero.hs || 0.35));
@@ -626,19 +668,19 @@ function CameraAndPerf({ carsRef, effects, onMetrics, cityId, setCity, setEffect
     } else if (isSplit) {
       const half = Math.floor(w / 2);
       gl.setScissorTest(true);
-      updateChaseCam(camera, humans[0], smoothPos.current, smoothLook.current, smoothVel.current, dt, half, h, false, shakeAmt, snapRef);
+      updateChaseCam(camera, humans[0], smoothPos.current, smoothLook.current, camYaw, dt, half, h, false, shakeAmt, snapRef);
       gl.setViewport(0, 0, half, h);
       gl.setScissor(0, 0, half, h);
       gl.render(scene, camera);
-      updateChaseCam(cam2, humans[1], smoothPos2.current, smoothLook2.current, smoothVel2.current, dt, w - half, h, false, shakeAmt, snapRef2);
+      updateChaseCam(cam2, humans[1], smoothPos2.current, smoothLook2.current, camYaw2, dt, w - half, h, false, shakeAmt, snapRef2);
       gl.setViewport(half, 0, w - half, h);
       gl.setScissor(half, 0, w - half, h);
       gl.render(scene, cam2);
       gl.setScissorTest(false);
     } else {
-      const target = humans.length === 1 ? humans[0] : (all.find((c) => c.rk === 1) || all[0]);
+      const target = humans.length === 1 ? humans[0] : (leader || firstCar);
       if (target) {
-        updateChaseCam(camera, target, smoothPos.current, smoothLook.current, smoothVel.current, dt, w, h, humans.length > 2, shakeAmt, snapRef);
+        updateChaseCam(camera, target, smoothPos.current, smoothLook.current, camYaw, dt, w, h, humans.length > 2, shakeAmt, snapRef);
       }
       if (!useComposer) {
         gl.setScissorTest(false);
@@ -749,7 +791,7 @@ class EnvErrorBoundary extends Component {
   }
 }
 
-function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects, onMetrics, onCityChange, isSplit, audioRef }) {
+function DriftScene({ cityId, carDefs, carsListRef, carRefMap, effects, setEffects, onMetrics, onCityChange, isSplit, audioRef }) {
   const track = useMemo(() => getTrack(cityId), [cityId]);
   const city = useMemo(() => getCityConfig(cityId), [cityId]);
   const textures = useDriftTextures(cityId);
@@ -820,9 +862,10 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
     ? '/env/tokyo_night.hdr'
     : '/env/kolkata_night.hdr';
 
-  const useComposer = !isSplit && !effects.silhouetteMode && (
-    effects.bloom || effects.filmGrade || effects.volumetricFog || effects.motionBlur
-    || effects.autoExposure || effects.depthOfField || effects.ssao || effects.smaa
+  const fx = useMemo(() => effectiveEffects(effects), [effects]);
+  const useComposer = !isSplit && !fx.silhouetteMode && (
+    fx.bloom || fx.filmGrade || fx.volumetricFog || fx.motionBlur
+    || fx.autoExposure || fx.depthOfField || fx.ssao || fx.smaa
   );
   const sil = effects.silhouetteMode;
 
@@ -886,19 +929,19 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
           <GrayboxEnvironment track={track} city={city} effects={effects} />
         )}
 
-        {cars.map((c) => {
+        {carDefs.map((c) => {
           let ref = carRefMap.current.get(c.id);
           if (!ref) {
-            ref = { current: { ...c } };
+            ref = { current: { ...c.initial } };
             carRefMap.current.set(c.id, ref);
           }
-          const heroId = (cars.find((car) => !car.ai) || cars[0] || {}).id;
+          const heroId = (carDefs.find((car) => !car.ai) || carDefs[0] || {}).id;
           return effects.blenderModels ? (
             <BlenderCar
               key={c.id}
               carRef={ref}
-              initial={c}
-              effects={effects}
+              initial={c.initial}
+              effects={fx}
               city={city}
               contactTex={contactTex}
               vehicleTextures={vehicleTextures}
@@ -906,12 +949,12 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
               isTaxi={city.id === 'kolkata' && c.id === heroId}
             />
           ) : (
-            <GrayboxCar key={c.id} carRef={ref} initial={c} effects={effects} />
+            <GrayboxCar key={c.id} carRef={ref} initial={c.initial} effects={effects} />
           );
         })}
       </Suspense>
 
-      <PooledStreetLamps track={track} city={city} carsRef={carsListRef} softTex={softTex} enabled={effects.nightLights && !sil} />
+      <PooledStreetLamps track={track} city={city} carsRef={carsListRef} softTex={softTex} enabled={effects.nightLights && !sil} quality={effects.quality} />
       <WeatherSystem
         enabled={effects.rain && !sil}
         city={city}
@@ -950,11 +993,13 @@ function DriftScene({ cityId, cars, carsListRef, carRefMap, effects, setEffects,
       />
 
       {useComposer && (
-        <DriftPostFX effects={effects} city={city} carsRef={carsListRef} lampList={lampList} />
+        <DriftPostFX effects={fx} city={city} carsRef={carsListRef} lampList={lampList} />
       )}
     </>
   );
 }
+
+const DriftSceneMemo = memo(DriftScene);
 
 export default function DriftStage({
   cityId = 'kolkata',
@@ -965,10 +1010,20 @@ export default function DriftStage({
   onMetrics,
   onCityChange,
 }) {
-  const cars = (snapshot && snapshot.cars) || initialCars;
+  const cars = initialCars && initialCars.length ? initialCars : ((snapshot && snapshot.cars) || []);
   const carRefMap = useRef(new Map());
   const carsListRef = useRef([]);
   const audioRef = useRef(null);
+  const onCityChangeRef = useRef(onCityChange);
+  onCityChangeRef.current = onCityChange;
+  const stableOnCityChange = useCallback((nextCity) => {
+    if (onCityChangeRef.current) onCityChangeRef.current(nextCity);
+  }, []);
+  const carKey = cars.map((c) => `${c.id}:${c.ai ? 1 : 0}:${c.c || ''}`).join('|');
+  const carDefs = useMemo(
+    () => cars.map((c) => ({ id: c.id, ai: c.ai ? 1 : 0, c: c.c, initial: c })),
+    [carKey, cityId],
+  );
 
   useEffect(() => {
     const a = new DriftAudio();
@@ -983,6 +1038,7 @@ export default function DriftStage({
     };
   }, []);
 
+  // Car snapshots arrive at 60 Hz from the server and go straight into the scene refs.
   useEffect(() => {
     const nextList = [];
     for (const c of cars) {
@@ -990,18 +1046,33 @@ export default function DriftStage({
       if (!ref) {
         ref = { current: { ...c } };
         carRefMap.current.set(c.id, ref);
-      } else {
-        ref.current = c;
       }
       nextList.push(ref);
     }
-    carsListRef.current = nextList;
-  }, [cars]);
+    if (nextList.length) carsListRef.current = nextList;
+    const apply = (snap) => {
+      if (!snap || !snap.cars) return;
+      const list = [];
+      for (const c of snap.cars) {
+        let ref = carRefMap.current.get(c.id);
+        if (!ref) {
+          ref = { current: { ...c } };
+          carRefMap.current.set(c.id, ref);
+        } else {
+          ref.current = c;
+        }
+        list.push(ref);
+      }
+      if (list.length) carsListRef.current = list;
+    };
+    return subscribeDriftNet(apply);
+  }, [carKey]);
 
   const humans = cars.filter((c) => !c.ai);
   const isSplit = humans.length === 2;
   const hero = humans[0] || cars[0] || null;
   const q = getQuality(effects);
+  const stageFx = useMemo(() => effectiveEffects(effects), [effects]);
   const speedRatio = effects.motionBlur && !effects.reducedMotion && hero
     ? Math.max(0, Math.min(1, ((hero.sp || 0) - 18) / 30))
     : 0;
@@ -1023,21 +1094,21 @@ export default function DriftStage({
         dpr={q.dpr}
         camera={{ fov: 55, position: [2, 4, 8], near: 0.2, far: 520 }}
         gl={{
-          antialias: !effects.smaa,
+          antialias: !stageFx.smaa,
           powerPreference: 'high-performance',
           toneMapping: effects.toneMapping === 'agx' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping,
           toneMappingExposure: effects.toneMapping === 'agx' ? 1.05 : 1.0,
         }}
       >
-        <DriftScene
+        <DriftSceneMemo
           cityId={cityId}
-          cars={cars}
+          carDefs={carDefs}
           carsListRef={carsListRef}
           carRefMap={carRefMap}
           effects={effects}
           setEffects={setEffects}
           onMetrics={onMetrics}
-          onCityChange={onCityChange}
+          onCityChange={stableOnCityChange}
           isSplit={isSplit}
           audioRef={audioRef}
         />

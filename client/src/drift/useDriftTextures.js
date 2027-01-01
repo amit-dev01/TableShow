@@ -11,7 +11,7 @@ export function useDriftTextures(cityId) {
 
   const bundle = useMemo(() => {
     const loader = new THREE.TextureLoader();
-    const maxAniso = Math.min(16, gl.capabilities.getMaxAnisotropy() || 1);
+    const maxAniso = Math.min(8, gl.capabilities.getMaxAnisotropy() || 1);
 
     const loadTex = (url, srgb, rx = 1, ry = 1) => {
       const t = loader.load(url);
@@ -90,7 +90,7 @@ export function useVehicleTextures() {
   const { gl } = useThree();
   const bundle = useMemo(() => {
     const loader = new THREE.TextureLoader();
-    const maxAniso = Math.min(16, gl.capabilities.getMaxAnisotropy() || 1);
+    const maxAniso = Math.min(8, gl.capabilities.getMaxAnisotropy() || 1);
     const loadOne = (url) => {
       const t = loader.load(url);
       t.wrapS = THREE.ClampToEdgeWrapping;

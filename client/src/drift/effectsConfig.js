@@ -60,10 +60,30 @@ export const DEFAULT_EFFECTS = {
 };
 
 export const QUALITY_PRESETS = {
-  low: { label: 'Low', dpr: [0.7, 1.0], shadowMap: 1024, rain: 0.5, life: 0.5, ssao: false, dof: false },
-  medium: { label: 'Med', dpr: [0.85, 1.5], shadowMap: 2048, rain: 0.75, life: 0.8, ssao: true, dof: true },
-  high: { label: 'High', dpr: [1.0, 2.0], shadowMap: 2048, rain: 1.0, life: 1.0, ssao: true, dof: true },
+  low: { label: 'Low', dpr: [0.55, 0.8], shadowMap: 512, rain: 0.45, life: 0.45, ssao: false, dof: false },
+  medium: { label: 'Med', dpr: [0.8, 1.25], shadowMap: 1024, rain: 0.75, life: 0.8, ssao: false, dof: true },
+  high: { label: 'High', dpr: [1.0, 1.5], shadowMap: 1536, rain: 1.0, life: 1.0, ssao: true, dof: true },
 };
+
+// Quality presets switch off the most expensive passes on weaker GPUs so driving stays smooth.
+// Every toggle still works on its own when the user picks a higher quality preset.
+export function effectiveEffects(effects) {
+  const q = effects.quality || 'high';
+  if (q === 'high') return effects;
+  if (q === 'medium') return effects.ssao ? { ...effects, ssao: false } : effects;
+  return {
+    ...effects,
+    ssao: false,
+    depthOfField: false,
+    motionBlur: false,
+    volumetricFog: false,
+    autoExposure: false,
+    filmGrade: false,
+    smaa: false,
+    heroRim: false,
+    bounceLight: false,
+  };
+}
 
 export function getQuality(effects) {
   return QUALITY_PRESETS[effects.quality] || QUALITY_PRESETS.high;

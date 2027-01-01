@@ -299,8 +299,8 @@ export function FXDriver({ effects, city, carsRef, lampList, cameraRef }) {
     let sb = 0;
     if (effects.motionBlur && !effects.silhouetteMode && !reduced && hero) {
       const sp = Number.isFinite(hero.sp) ? hero.sp : 0;
-      sb = THREE.MathUtils.clamp((sp - 15) / 30, 0, 1) * 0.9;
-      if ((hero.bt || 0) > 0) sb = Math.min(1, sb + 0.14);
+      sb = THREE.MathUtils.clamp((sp - 18) / 34, 0, 1) * 0.45;
+      if ((hero.bt || 0) > 0) sb = Math.min(1, sb + 0.08);
     }
     const curSb = Number.isFinite(DRIFT_SHARED.uSpeedBlur.value) ? DRIFT_SHARED.uSpeedBlur.value : 0;
     DRIFT_SHARED.uSpeedBlur.value = THREE.MathUtils.clamp(curSb + (sb - curSb) * Math.min(1, dt * 5), 0, 1);
@@ -342,7 +342,7 @@ export function AutoExposureMeter({ enabled, direct }) {
     const t = state.clock.elapsedTime;
     const rt = rtRef.current;
     const buf = bufRef.current;
-    if (rt && buf && t - lastRef.current > 0.45) {
+    if (rt && buf && t - lastRef.current > 1.4) {
       lastRef.current = t;
       const prevRT = gl.getRenderTarget();
       const prevAuto = gl.shadowMap.autoUpdate;
@@ -438,7 +438,7 @@ export default function DriftPostFX({ effects, city, carsRef, lampList, cameraRe
         {useSsao && (
           <SSAO
             blendFunction={BlendFunction.MULTIPLY}
-            samples={12}
+            samples={8}
             rings={4}
             radius={0.12}
             bias={0.035}
@@ -456,8 +456,8 @@ export default function DriftPostFX({ effects, city, carsRef, lampList, cameraRe
         {useDof && (
           <DepthOfField
             worldFocusDistance={9.5}
-            worldFocusRange={22}
-            bokehScale={1.0}
+            worldFocusRange={42}
+            bokehScale={0.55}
           />
         )}
         <primitive object={sanitize} />

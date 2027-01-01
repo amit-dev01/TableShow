@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import Stage from './Stage.jsx';
 import DriftStage from './drift/DriftStage.jsx';
+import { pushDriftNet, clearDriftNet } from './drift/driftNet.js';
 import DriftHud from './drift/DriftHud.jsx';
 import { DEFAULT_EFFECTS } from './drift/effectsConfig.js';
 import { GAMES_CATALOG } from './catalog.js';
@@ -1009,9 +1010,21 @@ export default function ScreenApp({ code: initialCode }) {
     s.on('connect_error', () => setConnStatus('reconnecting'));
     s.on('screen:state', (st) => {
       setState(st);
-      if (st.gameId !== 'drift') setDriftSnap(null);
+      if (st.gameId !== 'drift') { setDriftSnap(null); clearDriftNet(); }
     });
-    s.on('drift:snapshot', (snap) => setDriftSnap(snap));
+    const hudClock = { last: 0, phase: null };
+    s.on('drift:snapshot', (snap) => {
+      // Send each car snapshot to the 3D scene immediately (no React render).
+      pushDriftNet(snap);
+      // Update the HUD about 15 times per second instead of 60.
+      const now = performance.now();
+      const phaseChanged = snap.phase !== hudClock.phase;
+      if (phaseChanged || now - hudClock.last >= 66) {
+        hudClock.last = now;
+        hudClock.phase = snap.phase;
+        setDriftSnap(snap);
+      }
+    });
     const onVis = () => {
       if (document.visibilityState === 'visible' && !s.connected) s.connect();
     };
@@ -1027,6 +1040,21 @@ export default function ScreenApp({ code: initialCode }) {
     if (typeof r === 'number') setDeadline(Date.now() + r);
     else setDeadline(null);
   }, [state]);
+
+  // Weak / integrated GPUs start on the Low quality preset so driving stays smooth.
+  useEffect(() => {
+    try {
+      const c = document.createElement('canvas');
+      const gl = c.getContext('webgl2') || c.getContext('webgl');
+      const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+      const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+      if (/intel.*(uhd|hd graphics)|swiftshader|llvmpipe|software/i.test(name)) {
+        setDriftEffects((p) => (p.quality === 'high' ? { ...p, quality: 'low' } : p));
+      }
+    } catch (e) {
+      // Keep the default quality if the GPU name cannot be read.
+    }
+  }, []);
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 200);
@@ -1154,7 +1182,7 @@ export default function ScreenApp({ code: initialCode }) {
     };
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
-    const id = setInterval(pushKeys, 60);
+    const id = setInterval(pushKeys, 33);
     return () => {
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);

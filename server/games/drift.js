@@ -183,7 +183,7 @@ const game = {
         pushState = true;
       }
       st.snapTick += 1;
-      return { emitSnapshot: st.snapTick % 2 === 0, pushState };
+      return { emitSnapshot: true, pushState };
     }
 
     if (st.phase === 'finished') {
@@ -233,8 +233,8 @@ const game = {
     }
 
     st.snapTick += 1;
-    // Emit snapshots at ~30 Hz (every 2nd 60 Hz step) for silky road integration.
-    return { emitSnapshot: st.snapTick % 2 === 0 || pushState, pushState };
+    // Emit a snapshot on every 60 Hz physics loop step for smooth car motion.
+    return { emitSnapshot: true, pushState };
   },
 
   snapshot(room) {

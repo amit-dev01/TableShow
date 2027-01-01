@@ -5,7 +5,8 @@ import { DRIFT_SHARED, FOG_UNIFORMS, buildLampPositions } from './driftState.js'
 
 // Pool of 8 real PointLights + soft Gaussian halo Sprites snapped to the exact lamp bulb tips (PDF pp. 6 & 9).
 // Intensity capped (~55 at decay=2, distance=28) so specular on clearcoat car paint never overflows HalfFloat HDR.
-export function PooledStreetLamps({ track, city, carsRef, softTex, enabled }) {
+export function PooledStreetLamps({ track, city, carsRef, softTex, enabled, quality = 'high' }) {
+  const LAMP_COUNT = quality === 'low' ? 3 : quality === 'medium' ? 5 : 8;
   const lights = useRef([]);
   const halos = useRef([]);
   const lampList = useMemo(() => buildLampPositions(track, city), [track, city]);
@@ -25,7 +26,7 @@ export function PooledStreetLamps({ track, city, carsRef, softTex, enabled }) {
     }
     sortedScratch.sort((a, b) => a.d2 - b.d2);
 
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < LAMP_COUNT; i++) {
       const l = lights.current[i];
       const h = halos.current[i];
       const entry = sortedScratch[i];
@@ -47,7 +48,7 @@ export function PooledStreetLamps({ track, city, carsRef, softTex, enabled }) {
   if (!enabled) return null;
   return (
     <group>
-      {Array.from({ length: 8 }, (_, i) => (
+      {Array.from({ length: LAMP_COUNT }, (_, i) => (
         <group key={i}>
           <pointLight
             ref={(el) => { lights.current[i] = el; }}
@@ -92,9 +93,9 @@ export function WeatherSystem({ enabled, city, audioRef, effects, quality = 'hig
   const strike = useRef({ next: 4 + Math.random() * 4, age: 10 });
 
   const qFactor = quality === 'low' ? 0.5 : quality === 'medium' ? 0.75 : 1.0;
-  const RAIN_COUNT = Math.max(400, Math.floor(5200 * qFactor));
-  const SNOW_COUNT = Math.max(300, Math.floor(2600 * qFactor));
-  const SPLASH_COUNT = Math.max(90, Math.floor(420 * qFactor));
+  const RAIN_COUNT = Math.max(350, Math.floor(2800 * qFactor));
+  const SNOW_COUNT = Math.max(260, Math.floor(1400 * qFactor));
+  const SPLASH_COUNT = Math.max(80, Math.floor(240 * qFactor));
 
   const rainMat = useMemo(() => new THREE.ShaderMaterial({
     transparent: true,
@@ -441,30 +442,85 @@ export function WeatherSystem({ enabled, city, audioRef, effects, quality = 'hig
 // Backwards-compatible alias (older debug captures import RainSystem by name).
 export const RainSystem = WeatherSystem;
 
-// Billboarded soft smoke, water spray, and spark particles (no chunky sphere balls! — Prompts 33, 44).
+// Single-draw-call soft particle system (one THREE.Points mesh) for drift smoke, spray,
+// and bright wall/car impact sparks + flash.
 export function DriftParticles({ carsRef, softTex, enabled }) {
-  const MAX = 160;
-  const groupRef = useRef();
-  const pool = useMemo(() => Array.from({ length: MAX }, () => ({
-    active: false, x: 0, y: -50, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 1, size: 0.4, spark: false,
-  })), []);
-  const sprites = useRef([]);
+  const MAX = 320;
+  const { size, gl } = useThree();
   const cursor = useRef(0);
   const lastHitSeen = useRef(new Map());
+  const emitAcc = useRef(new Map());
 
-  const spawn = (x, y, z, vx, vy, vz, life, size, spark = false) => {
+  const { geometry, material, pool, position, color, pointSize, alpha } = useMemo(() => {
+    const pool = Array.from({ length: MAX }, () => ({
+      active: false, x: 0, y: -100, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 1, size: 0.5,
+      grow: 2.0, drag: 0, gravity: 0, r: 1, g: 1, b: 1, a: 0.2,
+    }));
+    const position = new Float32Array(MAX * 3);
+    const color = new Float32Array(MAX * 3);
+    const pointSize = new Float32Array(MAX);
+    const alpha = new Float32Array(MAX);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(position, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(color, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(pointSize, 1).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1).setUsage(THREE.DynamicDrawUsage));
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: { uMap: { value: softTex }, uScale: { value: 600 } },
+      vertexShader: `
+        attribute vec3 aColor;
+        attribute float aSize;
+        attribute float aAlpha;
+        uniform float uScale;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = clamp(aSize * uScale / max(-mv.z, 0.6), 1.0, 256.0);
+          gl_Position = projectionMatrix * mv;
+          vColor = aColor;
+          vAlpha = aAlpha;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uMap;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          vec4 t = texture2D(uMap, gl_PointCoord);
+          float a = t.a * vAlpha;
+          if (a < 0.003) discard;
+          gl_FragColor = vec4(vColor, a);
+        }
+      `,
+    });
+    return { geometry: geo, material: mat, pool, position, color, pointSize, alpha };
+  }, [softTex]);
+
+  useEffect(() => () => {
+    geometry.dispose();
+    material.dispose();
+  }, [geometry, material]);
+
+  const spawn = (x, y, z, vx, vy, vz, life, psize, grow, drag, gravity, r, g, b, a) => {
     const p = pool[cursor.current];
     cursor.current = (cursor.current + 1) % MAX;
     p.active = true;
     p.x = x; p.y = y; p.z = z;
     p.vx = vx; p.vy = vy; p.vz = vz;
-    p.age = 0; p.life = life; p.size = size;
-    p.spark = spark;
+    p.age = 0; p.life = life; p.size = psize; p.grow = grow; p.drag = drag; p.gravity = gravity;
+    p.r = r; p.g = g; p.b = b; p.a = a;
   };
 
-  useFrame((_, rawDt) => {
+  useFrame((state, rawDt) => {
     if (!enabled) return;
     const dt = Math.min(0.05, rawDt);
+    const cam = state.camera;
+    material.uniforms.uScale.value = (size.height * gl.getPixelRatio()) / (2 * Math.tan((cam.fov * Math.PI) / 360));
     const list = carsRef.current || [];
 
     for (let i = 0; i < list.length; i++) {
@@ -475,26 +531,50 @@ export function DriftParticles({ carsRef, softTex, enabled }) {
       const slipAbs = Math.abs(c.sl || 0);
       const heavySlide = c.dr || slipAbs > 0.16;
       const puddleSpray = c.sf === 1 && (c.sp || 0) > 12;
-      if ((heavySlide || puddleSpray || c.sp > 20) && Math.random() < (heavySlide ? 0.90 : puddleSpray ? 0.65 : 0.26)) {
-        const side = Math.random() < 0.5 ? -0.82 : 0.82;
-        const sizeBoost = heavySlide ? 1.0 + Math.min(0.8, slipAbs * 1.4) : 0.55;
-        spawn(
-          c.x - fx * 1.38 + rx * side, 0.22, c.z - fz * 1.38 + rz * side,
-          (Math.random() - 0.5) * 1.4, 0.45 + Math.random() * 0.95, (Math.random() - 0.5) * 1.4,
-          heavySlide ? 0.85 : 0.42, sizeBoost, false
-        );
+      // Time-based emission rate (particles per second) so smoke does not depend on frame rate.
+      const rate = heavySlide ? 36 : puddleSpray ? 22 : (c.sp || 0) > 22 ? 8 : 0;
+      if (rate > 0) {
+        let acc = (emitAcc.current.get(c.id) || 0) + rate * dt;
+        while (acc >= 1) {
+          acc -= 1;
+          const side = Math.random() < 0.5 ? -0.82 : 0.82;
+          const sz = heavySlide ? 0.55 + Math.min(0.7, slipAbs * 1.3) : 0.45;
+          spawn(
+            c.x - fx * 1.38 + rx * side, 0.24, c.z - fz * 1.38 + rz * side,
+            (Math.random() - 0.5) * 1.6, 0.5 + Math.random() * 1.0, (Math.random() - 0.5) * 1.6,
+            heavySlide ? 0.95 : 0.5, sz, 2.2, 1.2, 0, 0.62, 0.70, 0.88, heavySlide ? 0.17 : 0.12
+          );
+        }
+        emitAcc.current.set(c.id, acc);
       }
+
       const prevHit = lastHitSeen.current.get(c.id) || 0;
       if (c.ha && c.ha !== prevHit) {
         lastHitSeen.current.set(c.id, c.ha);
         const sx = Number.isFinite(c.hpx) ? c.hpx : c.x;
         const sz = Number.isFinite(c.hpz) ? c.hpz : c.z;
-        const count = Math.min(18, Math.max(8, Math.round(8 + (c.hs || 0.3) * 12)));
+        const strength = Math.min(1, Math.max(0.25, c.hs || 0.35));
+        // Bright impact flash at the contact point.
+        spawn(sx, 0.55, sz, 0, 0.3, 0, 0.14, 1.7 + strength * 1.3, 0.5, 0, 0, 1.0, 0.86, 0.6, 0.95);
+        // Hot sparks that fly out and fall under gravity.
+        const count = Math.round(16 + strength * 18);
         for (let k = 0; k < count; k++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 5 + Math.random() * 13;
           spawn(
-            sx + (Math.random() - 0.5) * 0.35, 0.48, sz + (Math.random() - 0.5) * 0.35,
-            (Math.random() - 0.5) * 10, 2 + Math.random() * 5.5, (Math.random() - 0.5) * 10,
-            0.42 + Math.random() * 0.25, 0.34, true
+            sx + (Math.random() - 0.5) * 0.3, 0.45 + Math.random() * 0.25, sz + (Math.random() - 0.5) * 0.3,
+            Math.cos(ang) * spd, 1.5 + Math.random() * 6.5, Math.sin(ang) * spd,
+            0.38 + Math.random() * 0.34, 0.17 + Math.random() * 0.08, 0.2, 0.6, 16,
+            1.0, 0.66 + Math.random() * 0.22, 0.28, 0.95
+          );
+        }
+        // Short grey dust puffs around the scrape.
+        for (let k = 0; k < 4; k++) {
+          spawn(
+            sx + (Math.random() - 0.5) * 0.5, 0.35, sz + (Math.random() - 0.5) * 0.5,
+            (Math.random() - 0.5) * 2.2, 0.35 + Math.random() * 0.5, (Math.random() - 0.5) * 2.2,
+            0.65 + Math.random() * 0.25, 0.55, 2.4, 1.5, 0,
+            0.55, 0.58, 0.68, 0.3
           );
         }
       }
@@ -502,35 +582,42 @@ export function DriftParticles({ carsRef, softTex, enabled }) {
 
     for (let i = 0; i < MAX; i++) {
       const p = pool[i];
-      const sp = sprites.current[i];
-      if (!sp) continue;
-      if (!p.active) { sp.visible = false; continue; }
+      const o = i * 3;
+      if (!p.active) {
+        position[o] = 0; position[o + 1] = -100; position[o + 2] = 0;
+        alpha[i] = 0; pointSize[i] = 0;
+        continue;
+      }
       p.age += dt;
-      if (p.age >= p.life) { p.active = false; sp.visible = false; continue; }
-      const k = THREE.MathUtils.clamp(p.age / Math.max(p.life, 0.01), 0, 1);
-      if (p.spark) p.vy -= 14 * dt;
+      if (p.age >= p.life) {
+        p.active = false;
+        position[o + 1] = -100;
+        alpha[i] = 0; pointSize[i] = 0;
+        continue;
+      }
+      const k = Math.min(1, p.age / Math.max(p.life, 0.01));
+      if (p.gravity) p.vy -= p.gravity * dt;
+      if (p.drag) {
+        const d = Math.max(0, 1 - p.drag * dt);
+        p.vx *= d; p.vy *= d; p.vz *= d;
+      }
       p.x += p.vx * dt;
-      p.y = Math.max(0.08, p.y + p.vy * dt);
+      p.y = Math.max(0.06, p.y + p.vy * dt);
       p.z += p.vz * dt;
-      sp.visible = true;
-      sp.position.set(p.x, p.y, p.z);
-      const sc = p.spark ? p.size * (1 - k * 0.7) : p.size * (0.7 + k * 2.0);
-      sp.scale.set(sc, sc, 1);
-      sp.material.opacity = THREE.MathUtils.clamp((p.spark ? 0.85 : 0.22) * (1 - k), 0, 1);
-      sp.material.color.set(p.spark ? '#ffd07a' : '#a8b8d0');
+      position[o] = p.x; position[o + 1] = p.y; position[o + 2] = p.z;
+      color[o] = p.r; color[o + 1] = p.g; color[o + 2] = p.b;
+      pointSize[i] = p.size * (1 + k * p.grow);
+      alpha[i] = p.a * (1 - k) * Math.min(1, k * 14);
     }
+
+    geometry.attributes.position.needsUpdate = true;
+    geometry.attributes.aColor.needsUpdate = true;
+    geometry.attributes.aSize.needsUpdate = true;
+    geometry.attributes.aAlpha.needsUpdate = true;
   });
 
   if (!enabled) return null;
-  return (
-    <group ref={groupRef}>
-      {Array.from({ length: MAX }, (_, i) => (
-        <sprite key={i} ref={(el) => { sprites.current[i] = el; }} visible={false}>
-          <spriteMaterial map={softTex} transparent opacity={0.22} blending={THREE.AdditiveBlending} depthWrite={false} />
-        </sprite>
-      ))}
-    </group>
-  );
+  return <points geometry={geometry} material={material} frustumCulled={false} />;
 }
 
 // Persistent instanced dual rear-tire skid marks driven by real Pacejka slipAngle > 0.18 rad.

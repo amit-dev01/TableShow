@@ -110,6 +110,7 @@ function runPhysicsUnitTests() {
   assert.ok(Math.hypot(b.x - a.x, b.z - a.z) > 1.4, 'SAT failed to separate overlapping boxes');
 
   // 5. Controlled drift holds slipAngle in [0.18, 0.75] rad for ~1.5s without spinning out.
+  // Keep the car centred on the road so the wall does not affect the handling check.
   const dc = createCar('drift', 'Drifter', 0, 0, false, track, 0, 'coupe');
   const ds = track.samples[18];
   dc.x = ds.x; dc.z = ds.z; dc.yaw = Math.atan2(ds.tx, ds.tz); dc.trackIndex = 18;
@@ -117,6 +118,7 @@ function runPhysicsUnitTests() {
   let inBand = 0;
   let maxSlip = 0;
   for (let i = 0; i < 90; i++) {
+    dc.x = ds.x; dc.z = ds.z; dc.trackIndex = 18;
     stepCar(dc, { steer: 0.7, throttle: 1, brake: 0, drift: true, boost: false }, track, FIXED_DT, i * FIXED_DT, true);
     assertFiniteCar(dc, 'drift');
     const sa = Math.abs(dc.slipAngle);
